@@ -2,6 +2,8 @@ package org.isoron.uhabits.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -16,7 +18,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +26,6 @@ import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,11 +33,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -62,11 +58,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,7 +82,7 @@ private val appColors = lightColorScheme(
 )
 
 private val CARD_BG = Color(0xFFFAFAFA)
-private val CONTRAST_60 = Color(0xFF9E9E9E)
+internal val CONTRAST_60 = Color(0xFF9E9E9E)
 private val CONTRAST_80 = Color(0xFF616161)
 
 @Composable
@@ -106,7 +99,7 @@ fun App(model: AppModel) {
     }
 }
 
-private fun pickFolder(): String? {
+internal fun pickFolder(): String? {
     val chooser = JFileChooser().apply {
         fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
         dialogTitle = "Choose the sync folder"
@@ -205,6 +198,7 @@ private sealed interface EditTarget {
 
     data class Number(override val row: HabitRow, override val date: LocalDate) : EditTarget
     data class Time(override val row: HabitRow, override val date: LocalDate) : EditTarget
+    data class Note(override val row: HabitRow, override val date: LocalDate) : EditTarget
 }
 
 @Composable
@@ -226,8 +220,11 @@ private fun MainScreenContent(model: AppModel, days: Int) {
     // Built off the UI thread; the previous list stays on screen until the new one is ready,
     // so typing in search, toggling a filter or resizing never freezes the window.
     var loaded by remember { mutableStateOf<List<HabitRow>?>(null) }
+    var hasHabits by remember { mutableStateOf(false) }
     LaunchedEffect(revision, query, showArchived, showEntered, days) {
-        loaded = withContext(Dispatchers.Default) { model.rows(days, query, showArchived, showEntered) }
+        val (found, any) = withContext(Dispatchers.Default) { model.rows(days, query, showArchived, showEntered) to model.hasHabits() }
+        loaded = found
+        hasHabits = any
     }
     val rows = loaded ?: emptyList()
     val items = remember(rows) { buildListItems(rows) }
@@ -238,6 +235,7 @@ private fun MainScreenContent(model: AppModel, days: Int) {
         TopBar(model, onNew = { creating = true })
         HorizontalDivider()
         UpdateBanner(model)
+        UpdateNote(model)
         if (loaded == null) {
             Box(modifier = Modifier.fillMaxSize())
         } else if (rows.isEmpty()) {
@@ -245,7 +243,8 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                 Text(
                     when {
                         query.isNotBlank() -> "No habits match your search."
-                        !showEntered -> "Every habit already has an entry today."
+                        hasHabits && !showEntered -> "Every habit already has an entry today."
+                        hasHabits -> "Every habit is archived."
                         model.folder != null -> "No habits yet. They appear here after the first sync."
                         else -> "No habits yet."
                     },
@@ -290,6 +289,9 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                                             },
                                             CellMenuItem(FA_QUESTION, "Unknown", CONTRAST_60, cell.kind == CellKind.UNKNOWN) {
                                                 model.setState(row.id, cell.date, Entry.UNKNOWN)
+                                            },
+                                            CellMenuItem(FA_COMMENT, "Note…", CONTRAST_80) {
+                                                editing = EditTarget.Note(row, cell.date)
                                             }
                                         )
                                     }
@@ -311,23 +313,32 @@ private fun MainScreenContent(model: AppModel, days: Int) {
     }
 
     editing?.let { target ->
-        ValueDialog(
-            title = target.row.name,
-            date = target.date,
-            isTime = target is EditTarget.Time,
-            unitLabel = target.row.unit.ifEmpty { "Value" },
-            initial = model.currentValue(target.row.id, target.date),
-            onDismiss = { editing = null },
-            onSave = { value ->
-                when (target) {
-                    is EditTarget.Number -> model.setNumber(target.row.id, target.date, value)
-                    is EditTarget.Time -> model.setTime(target.row.id, target.date, value?.toInt())
+        val id = target.row.id
+        val date = target.date
+        val note = model.currentNote(id, date)
+        val close = { editing = null }
+        if (target is EditTarget.Note) {
+            NoteDialog(target.row.name, date, note, onDismiss = close, onSave = { model.setNote(id, date, it); close() })
+        } else {
+            ValueDialog(
+                title = target.row.name,
+                date = date,
+                isTime = target is EditTarget.Time,
+                unitLabel = target.row.unit.ifEmpty { "Value" },
+                initial = model.currentValue(id, date),
+                initialNote = note,
+                onDismiss = close,
+                onNote = { model.setNote(id, date, it); close() },
+                onSave = { value, notes ->
+                    if (target is EditTarget.Time) model.setTime(id, date, value?.toInt(), notes)
+                    else model.setNumber(id, date, value, notes)
+                    close()
                 }
-                editing = null
-            }
-        )
+            )
+        }
     }
     if (creating) EditorDialog(model, null, onClose = { creating = false })
+    SyncResultDialog(model)
     model.error?.let { message ->
         AlertDialog(
             onDismissRequest = { model.error = null },
@@ -358,126 +369,6 @@ private fun UpdateBanner(model: AppModel) {
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF00695C))
             ) { Text("Install and restart") }
             TextButton(onClick = { model.updateDismissed = true }) { Text("Later", color = Color.White) }
-        }
-    }
-}
-
-@Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun TopBar(model: AppModel, onNew: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().background(Color(0xFF333333)).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Habits", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-        // Everything else sits right-aligned on one line when there is room, and wraps onto
-        // more lines in a narrow window, so no button is ever squeezed into a thin column.
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-            itemVerticalAlignment = Alignment.CenterVertically
-        ) {
-            SearchField(model.searchQuery, onChange = { model.searchQuery = it })
-            TextButton(onClick = onNew) { Text("+ New habit", color = Color.White, maxLines = 1, softWrap = false) }
-            FilterToggle("Archived", model.showArchived) { model.showArchived = it }
-            FilterToggle("Entered", model.showEntered) { model.showEntered = it }
-            model.updateNote?.let { Text(it, color = Color(0xFFE0E0E0), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            TextButton(onClick = { model.checkForUpdateNow() }) { Text("Check for updates", color = Color.White, maxLines = 1, softWrap = false) }
-            if (model.folder != null) {
-                Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 520.dp)) {
-                    if (model.syncStatus.isNotEmpty()) {
-                        Text(model.syncStatus, color = Color(0xFFE0E0E0), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (model.uploadStatus.isNotEmpty()) {
-                        Text("↑ " + model.uploadStatus, color = Color(0xFFB8D8D8), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (model.downloadStatus.isNotEmpty()) {
-                        Text("↓ " + model.downloadStatus, color = Color(0xFFB8D8D8), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Button(enabled = !model.syncing, onClick = { model.downloadNow() }) { Text("Download", maxLines = 1, softWrap = false) }
-                Button(enabled = !model.syncing, onClick = { model.uploadNow() }) { Text("Upload", maxLines = 1, softWrap = false) }
-                TextButton(onClick = { pickFolder()?.let { model.chooseFolder(Paths.get(it)) } }) {
-                    Text("Folder…", color = Color.White, maxLines = 1, softWrap = false)
-                }
-            } else {
-                TextButton(onClick = { pickFolder()?.let { model.chooseFolder(Paths.get(it)) } }) {
-                    Text("Set up sync…", color = Color.White, maxLines = 1, softWrap = false)
-                }
-            }
-        }
-    }
-}
-
-/**
- * A top-bar visibility toggle. Shown: a filled teal pill with an open eye. Hidden: an empty
- * outlined pill with a crossed-out eye and struck-through label, so it reads as "hidden"
- * rather than merely "unselected".
- */
-@Composable
-private fun FilterToggle(label: String, shown: Boolean, onChange: (Boolean) -> Unit) {
-    val shape = RoundedCornerShape(50)
-    val textColor by animateColorAsState(if (shown) Color.White else Color(0xFF8A8A8A))
-    val border by animateColorAsState(if (shown) Color(0xFF4DB6AC) else Color(0xFF5E5E5E))
-    val fillStart by animateColorAsState(if (shown) Color(0xFF26A69A) else Color(0x00000000))
-    val fillEnd by animateColorAsState(if (shown) Color(0xFF00796B) else Color(0x00000000))
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(Brush.horizontalGradient(listOf(fillStart, fillEnd)))
-            .border(1.5.dp, border, shape)
-            .clickable { onChange(!shown) }
-            .padding(start = 12.dp, end = 16.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            if (shown) FA_EYE else FA_EYE_SLASH,
-            color = textColor,
-            fontFamily = FontAwesome,
-            fontSize = 13.sp,
-            maxLines = 1
-        )
-        Text(
-            label,
-            color = textColor,
-            fontSize = 13.sp,
-            fontWeight = if (shown) FontWeight.Medium else FontWeight.Normal,
-            textDecoration = if (shown) TextDecoration.None else TextDecoration.LineThrough,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-
-/** Search box for the top bar. Matches name, question and description, like the phone. */
-@Composable
-private fun SearchField(value: String, onChange: (String) -> Unit) {
-    Row(
-        modifier = Modifier.width(220.dp).height(36.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF4A4A4A)).padding(start = 14.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text("Search", color = CONTRAST_60, fontSize = 14.sp)
-            BasicTextField(
-                value = value,
-                onValueChange = onChange,
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontFamily = AppFont),
-                cursorBrush = SolidColor(Color.White),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        if (value.isNotEmpty()) {
-            Text(
-                FA_TIMES,
-                color = CONTRAST_60,
-                fontFamily = FontAwesome,
-                fontSize = 14.sp,
-                modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { onChange("") }.padding(horizontal = 9.dp, vertical = 6.dp)
-            )
         }
     }
 }
@@ -650,9 +541,45 @@ private fun CellView(cell: Cell, row: HabitRow, habitColor: Color, onClick: () -
         } else {
             Text(cell.text, color = color, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         }
+        if (cell.notes.isNotBlank()) {
+            // Like the phone, a dot in the corner marks a day that has a note.
+            Box(modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp).size(7.dp).clip(CircleShape).background(habitColor))
+        }
     }
 }
 
+private fun dayLabel(date: LocalDate): String {
+    val d = toJava(date)
+    return "${weekdayNames[d.dayOfWeek.value % 7]} ${d.dayOfMonth}"
+}
+
+@Composable
+private fun NotesField(value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(value = value, onValueChange = onChange, label = { Text("Notes") }, minLines = 2, maxLines = 4)
+}
+
+/** The note of one day of a yes/no habit. */
+@Composable
+internal fun NoteDialog(title: String, date: LocalDate, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var notes by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(dayLabel(date), color = Color.Gray)
+                NotesField(notes) { notes = it }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(notes) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+/**
+ * The value and note of one day. [onNote] is called when only the note was edited, so saving a
+ * note never rewrites (or invents) the value.
+ */
 @Composable
 internal fun ValueDialog(
     title: String,
@@ -660,21 +587,18 @@ internal fun ValueDialog(
     isTime: Boolean,
     unitLabel: String,
     initial: Double?,
+    initialNote: String,
     onDismiss: () -> Unit,
-    onSave: (Double?) -> Unit
+    onNote: (String) -> Unit,
+    onSave: (Double?, String) -> Unit
 ) {
     if (isTime) {
-        TimeDialog(title, date, initial, onDismiss, onSave)
+        TimeDialog(title, date, initial, initialNote, onDismiss, onNote, onSave)
         return
     }
-    var text by remember {
-        mutableStateOf(
-            when {
-                initial == null -> ""
-                else -> AppModel.formatNumber(initial)
-            }
-        )
-    }
+    val initialText = remember { initial?.let { AppModel.formatNumber(it) } ?: "" }
+    var text by remember { mutableStateOf(initialText) }
+    var notes by remember { mutableStateOf(initialNote) }
     val parsed: Double? = text.trim().replace(',', '.').toDoubleOrNull()
     val valid = text.isBlank() || parsed != null
     AlertDialog(
@@ -682,8 +606,7 @@ internal fun ValueDialog(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val d = toJava(date)
-                Text("${weekdayNames[d.dayOfWeek.value % 7]} ${d.dayOfMonth}", color = Color.Gray)
+                Text(dayLabel(date), color = Color.Gray)
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
@@ -691,14 +614,18 @@ internal fun ValueDialog(
                     isError = !valid,
                     label = { Text(unitLabel) }
                 )
+                NotesField(notes) { notes = it }
             }
         },
         confirmButton = {
-            TextButton(enabled = valid, onClick = { onSave(if (text.isBlank()) null else parsed) }) { Text("Save") }
+            TextButton(
+                enabled = valid,
+                onClick = { if (text == initialText) onNote(notes) else onSave(if (text.isBlank()) null else parsed, notes) }
+            ) { Text("Save") }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { onSave(null) }) { Text("Clear") }
+                TextButton(onClick = { onSave(null, notes) }) { Text("Clear") }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
         }
@@ -712,29 +639,41 @@ private fun TimeDialog(
     title: String,
     date: LocalDate,
     initial: Double?,
+    initialNote: String,
     onDismiss: () -> Unit,
-    onSave: (Double?) -> Unit
+    onNote: (String) -> Unit,
+    onSave: (Double?, String) -> Unit
 ) {
-    val start = initial?.toInt() ?: java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+    val start = remember { initial?.toInt() ?: java.time.LocalTime.now().let { it.hour * 60 + it.minute } }
     val state = rememberTimePickerState(initialHour = start / 60, initialMinute = start % 60, is24Hour = true)
     var typing by remember { mutableStateOf(false) }
+    var notes by remember { mutableStateOf(initialNote) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val d = toJava(date)
-                Text("${weekdayNames[d.dayOfWeek.value % 7]} ${d.dayOfMonth}", color = Color.Gray)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(dayLabel(date), color = Color.Gray)
                 if (typing) TimeInput(state) else TimePicker(state)
+                NotesField(notes) { notes = it }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave((state.hour * 60 + state.minute).toDouble()) }) { Text("Save") }
+            TextButton(
+                onClick = {
+                    val picked = state.hour * 60 + state.minute
+                    if (picked == start && notes != initialNote) onNote(notes) else onSave(picked.toDouble(), notes)
+                }
+            ) { Text("Save") }
         },
         dismissButton = {
             Row {
                 TextButton(onClick = { typing = !typing }) { Text(if (typing) "Clock" else "Keyboard") }
-                TextButton(onClick = { onSave(null) }) { Text("Clear") }
+                TextButton(onClick = { onSave(null, notes) }) { Text("Clear") }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
         }

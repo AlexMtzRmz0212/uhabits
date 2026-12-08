@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.delay
 import org.isoron.platform.io.getVersion
 import org.isoron.uhabits.core.database.HabitRepository
 import org.isoron.uhabits.core.sync.SyncReport
@@ -180,6 +181,8 @@ private const val ZOOM_STEP = 0.1f
 
 @OptIn(ExperimentalComposeUiApi::class)
 private fun openWindow(dbPath: Path) {
+    // Two windows on one database would step on each other, so a second start only raises the first.
+    val instance = SingleInstance.acquire(dbPath.toAbsolutePath().parent) ?: return
     val model = try {
         AppModel(dbPath)
     } catch (e: UnsupportedDatabaseException) {
@@ -194,6 +197,7 @@ private fun openWindow(dbPath: Path) {
                 exitApplication()
             }
         }
+        val windowState = rememberWindowState(width = 1000.dp, height = 700.dp)
         Window(
             onCloseRequest = {
                 model.close()
@@ -201,7 +205,7 @@ private fun openWindow(dbPath: Path) {
             },
             title = "My Habits",
             icon = remember { BitmapPainter(useResource("icon.png", ::loadImageBitmap)) },
-            state = rememberWindowState(width = 1000.dp, height = 700.dp),
+            state = windowState,
             // Ctrl + / Ctrl - / Ctrl 0, like a browser.
             onPreviewKeyEvent = { event ->
                 if (event.type == KeyEventType.KeyDown && event.isCtrlPressed) {
@@ -216,6 +220,19 @@ private fun openWindow(dbPath: Path) {
                 }
             }
         ) {
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(300)
+                    if (instance.takeShowRequest()) {
+                        windowState.isMinimized = false
+                        // Windows ignores a plain toFront from a background app.
+                        window.isAlwaysOnTop = true
+                        window.toFront()
+                        window.requestFocus()
+                        window.isAlwaysOnTop = false
+                    }
+                }
+            }
             // Scaling the density scales every dp and sp, so the whole window zooms together.
             val base = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(base.density * model.zoom, base.fontScale)) {

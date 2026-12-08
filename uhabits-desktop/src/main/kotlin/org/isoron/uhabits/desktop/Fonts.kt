@@ -15,9 +15,13 @@ val FontAwesome: FontFamily = FontFamily(Font(resource = "typefaces/FontAwesome.
 const val FA_CHECK = ""
 const val FA_TIMES = ""
 const val FA_QUESTION = ""
-const val FA_EYE = ""
-const val FA_EYE_SLASH = ""
 const val FA_PEN = ""
+const val FA_SEARCH = "\uf002"
+const val FA_SYNC = "\uf021"
+const val FA_PLUS = "\uf067"
+const val FA_FILTER = "\uf0b0"
+const val FA_MORE = "\uf142"
+const val FA_COMMENT = "\uf075"
 const val FA_FORWARD = ""
 
 /**

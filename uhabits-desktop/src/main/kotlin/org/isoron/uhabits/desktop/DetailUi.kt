@@ -1,6 +1,8 @@
 package org.isoron.uhabits.desktop
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.PointerMatcher
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +46,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +80,7 @@ internal fun DetailScreen(model: AppModel, habitId: Long) {
     var bucket by remember { mutableStateOf(1) }
     var editing by remember { mutableStateOf(false) }
     var editingDay by remember { mutableStateOf<LocalDate?>(null) }
+    var notingDay by remember { mutableStateOf<LocalDate?>(null) }
     val revision = model.revision
     val d = remember(revision, bucket, habitId) { model.detail(habitId, bucket) }
     if (d == null) {
@@ -134,8 +138,8 @@ internal fun DetailScreen(model: AppModel, habitId: Long) {
             }
 
             Card("History") {
-                HistoryGrid(d, color, onDay = { editingDay = it })
-                Text("Click a day to change it.", color = Color.Gray, fontSize = 11.sp)
+                HistoryGrid(d, color, onDay = { editingDay = it }, onNote = { notingDay = it })
+                Text("Click a day to change it, right-click it for its note.", color = Color.Gray, fontSize = 11.sp)
             }
 
             Card("Best streaks") {
@@ -162,9 +166,14 @@ internal fun DetailScreen(model: AppModel, habitId: Long) {
                 isTime = d.type.isTimeOfDay,
                 unitLabel = "Value",
                 initial = model.currentValue(d.id, date),
+                initialNote = model.currentNote(d.id, date),
                 onDismiss = dismiss,
-                onSave = { value ->
-                    if (d.type.isTimeOfDay) model.setTime(d.id, date, value?.toInt()) else model.setNumber(d.id, date, value)
+                onNote = {
+                    model.setNote(d.id, date, it)
+                    dismiss()
+                },
+                onSave = { value, notes ->
+                    if (d.type.isTimeOfDay) model.setTime(d.id, date, value?.toInt(), notes) else model.setNumber(d.id, date, value, notes)
                     dismiss()
                 }
             )
@@ -173,6 +182,18 @@ internal fun DetailScreen(model: AppModel, habitId: Long) {
                 dismiss()
             }
         }
+    }
+    notingDay?.let { date ->
+        NoteDialog(
+            d.name,
+            date,
+            model.currentNote(d.id, date),
+            onDismiss = { notingDay = null },
+            onSave = {
+                model.setNote(d.id, date, it)
+                notingDay = null
+            }
+        )
     }
     if (editing) {
         EditorDialog(model, habitId, onClose = { editing = false })
@@ -220,8 +241,9 @@ private fun ScoreChart(bars: List<ScoreBar>, color: Color) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryGrid(d: DetailData, color: Color, onDay: (LocalDate) -> Unit) {
+private fun HistoryGrid(d: DetailData, color: Color, onDay: (LocalDate) -> Unit, onNote: (LocalDate) -> Unit) {
     val square = 18f
     val gap = 3f
     val step = with(LocalDensity.current) { (square + gap).dp.toPx() }
@@ -238,18 +260,22 @@ private fun HistoryGrid(d: DetailData, color: Color, onDay: (LocalDate) -> Unit)
     val scroll = rememberScrollState()
     LaunchedEffect(nCols) { scroll.scrollTo(scroll.maxValue) }
 
+    fun dayAt(offset: Offset): LocalDate? {
+        val col = (offset.x / step).toInt() + minCol
+        val row = (offset.y / step).toInt()
+        val days = weekStart + col * 7 + row
+        return if (d.today.daysSince2000 - days in d.history.indices) LocalDate(days) else null
+    }
+
     Box(modifier = Modifier.horizontalScroll(scroll)) {
         Canvas(
             modifier = Modifier
                 .size((nCols * (square + gap)).dp, (7 * (square + gap)).dp)
                 .pointerInput(d.today, nCols) {
-                    detectTapGestures { offset ->
-                        val col = (offset.x / step).toInt() + minCol
-                        val row = (offset.y / step).toInt()
-                        val days = weekStart + col * 7 + row
-                        val age = d.today.daysSince2000 - days
-                        if (age in d.history.indices) onDay(LocalDate(days))
-                    }
+                    detectTapGestures(matcher = PointerMatcher.Primary) { offset -> dayAt(offset)?.let(onDay) }
+                }
+                .pointerInput(d.today, nCols) {
+                    detectTapGestures(matcher = PointerMatcher.mouse(PointerButton.Secondary)) { offset -> dayAt(offset)?.let(onNote) }
                 }
         ) {
             for (i in d.history.indices) {
@@ -265,6 +291,9 @@ private fun HistoryGrid(d: DetailData, color: Color, onDay: (LocalDate) -> Unit)
                 drawRoundRect(fill, topLeft, Size(squarePx, squarePx), CornerRadius(3f, 3f))
                 if (d.history[i] == DayKind.HATCHED) {
                     drawLine(Color(0xFF9E9E9E), topLeft + Offset(2f, squarePx - 2f), topLeft + Offset(squarePx - 2f, 2f), strokeWidth = 2f)
+                }
+                if (date.daysSince2000 in d.noteDays) {
+                    drawCircle(Color(0xFF212121), radius = squarePx * 0.13f, center = topLeft + Offset(squarePx * 0.75f, squarePx * 0.25f))
                 }
             }
         }

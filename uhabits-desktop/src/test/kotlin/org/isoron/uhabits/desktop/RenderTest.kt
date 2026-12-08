@@ -8,6 +8,7 @@ import org.isoron.uhabits.core.database.EntryData
 import org.isoron.uhabits.core.database.EntryRepository
 import org.isoron.uhabits.core.database.HabitData
 import org.isoron.uhabits.core.database.HabitRepository
+import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.TimeOfDay
 import org.jetbrains.skia.EncodedImageFormat
 import java.nio.file.Files
@@ -56,7 +57,12 @@ class RenderTest {
 
     private fun render(model: AppModel, name: String, height: Int = 460): ByteArray {
         val scene = ImageComposeScene(width = 1000, height = height, density = Density(1f)) { App(model) }
-        val image = scene.render()
+        // The list is loaded off the UI thread, so draw a few frames before taking the picture.
+        var image = scene.render()
+        repeat(10) {
+            Thread.sleep(50)
+            image = scene.render((it + 1) * 50_000_000L)
+        }
         scene.close()
         val bytes = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
         val out = Path.of("build", "screenshots").also { Files.createDirectories(it) }
@@ -148,6 +154,63 @@ class RenderTest {
         assertEquals("07:05", rows.first { it.name == "Wake up" }.cells[0].text)
         m.setNumber(water.id, water.cells[0].date, null)
         assertEquals(CellKind.UNKNOWN, m.rows(7).first { it.name == "Water" }.cells[0].kind)
+    }
+
+    @Test
+    fun testNotesAreSavedAndKeptAcrossValueChanges() {
+        val dbPath = tmp.resolve("uhabits.db")
+        seed(dbPath)
+        val m = AppModel(dbPath).also { model = it }
+        m.skipSync()
+        val read = m.rows(7).first { it.name == "Read 20 minutes" }
+        val day = read.cells[1].date // no entry that day
+        m.setNote(read.id, day, "  busy day  ")
+        var cell = m.rows(7).first { it.id == read.id }.cells[1]
+        assertEquals("busy day", cell.notes)
+        assertEquals(read.cells[1].kind, cell.kind)
+
+        m.toggle(read.id, day)
+        cell = m.rows(7).first { it.id == read.id }.cells[1]
+        assertEquals("busy day", cell.notes)
+        assertTrue(day.daysSince2000 in m.detail(read.id, 1)!!.noteDays)
+
+        val water = m.rows(7).first { it.name == "Water" }
+        m.setNumber(water.id, day, 3.0, "tea instead")
+        m.setNumber(water.id, day, 4.0)
+        m.rows(7) // waits for the edits
+        assertEquals("tea instead", m.currentNote(water.id, day))
+        assertTrue(render(m, "main-note").size > 1000)
+        m.setNote(water.id, day, "")
+        val after = m.rows(7).first { it.id == water.id }.cells[1]
+        assertEquals("", after.notes)
+        assertEquals("4", after.text)
+    }
+
+    @Test
+    fun testEnteredHabitsAreHiddenByDefaultAndSortIsRemembered() {
+        val dbPath = tmp.resolve("uhabits.db")
+        seed(dbPath)
+        var m = AppModel(dbPath).also { model = it }
+        assertEquals(false, m.showArchived)
+        assertEquals(false, m.showEntered)
+
+        m.sortBy(HabitList.Order.BY_NAME_ASC, HabitList.Order.BY_NAME_DESC)
+        m.sortBy(HabitList.Order.BY_NAME_ASC, HabitList.Order.BY_NAME_DESC)
+        assertEquals(HabitList.Order.BY_NAME_DESC, m.primaryOrder)
+        m.close()
+        m = AppModel(dbPath).also { model = it }
+        assertEquals(HabitList.Order.BY_NAME_DESC, m.primaryOrder)
+    }
+
+    @Test
+    fun testOnlyOneInstance() {
+        val first = SingleInstance.acquire(tmp)!!
+        assertEquals(false, first.takeShowRequest())
+        assertEquals(null, SingleInstance.acquire(tmp))
+        assertTrue(first.takeShowRequest())
+        assertEquals(false, first.takeShowRequest())
+        first.close()
+        SingleInstance.acquire(tmp)!!.close()
     }
 
     @Test
@@ -247,7 +310,7 @@ class RenderTest {
     fun testTimeDialogRendersAsClock() {
         val scene = ImageComposeScene(width = 700, height = 700, density = Density(1f)) {
             androidx.compose.material3.MaterialTheme {
-                ValueDialog("Wake up", org.isoron.platform.time.LocalDate(2026, 11, 7), true, "", 400.0, {}, {})
+                ValueDialog("Wake up", org.isoron.platform.time.LocalDate(2026, 11, 7), true, "", 400.0, "Slept late", {}, {}, { _, _ -> })
             }
         }
         val bytes = scene.render().encodeToData(EncodedImageFormat.PNG)!!.bytes

@@ -1,5 +1,6 @@
 package org.isoron.uhabits.desktop
 
+import org.isoron.uhabits.core.models.HabitList
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -30,6 +31,21 @@ class Settings(dbPath: Path) {
     var zoom: Float
         get() = load().getProperty("zoom")?.toFloatOrNull()?.coerceIn(0.6f, 2.5f) ?: 1f
         set(value) = store(load().apply { setProperty("zoom", value.toString()) })
+
+    /** How the list is sorted. */
+    var primaryOrder: HabitList.Order
+        get() = order("primaryOrder", HabitList.Order.BY_POSITION)
+        set(value) = store(load().apply { setProperty("primaryOrder", value.name) })
+
+    /** Breaks ties of [primaryOrder]. */
+    var secondaryOrder: HabitList.Order
+        get() = order("secondaryOrder", HabitList.Order.BY_NAME_ASC)
+        set(value) = store(load().apply { setProperty("secondaryOrder", value.name) })
+
+    private fun order(key: String, fallback: HabitList.Order): HabitList.Order {
+        val name = load().getProperty(key)
+        return HabitList.Order.entries.firstOrNull { it.name == name } ?: fallback
+    }
 
     /** True once the user chose to use the app without a sync folder. */
     var skippedSync: Boolean

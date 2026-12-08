@@ -18,6 +18,7 @@ import org.isoron.uhabits.core.commands.EditHabitCommand
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.Frequency
 import org.isoron.uhabits.core.models.Habit
+import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.HabitMatcher
 import org.isoron.uhabits.core.models.HabitPin
 import org.isoron.uhabits.core.models.HabitType
@@ -42,7 +43,10 @@ import kotlin.math.roundToInt
 
 enum class CellKind { YES, YES_AUTO, NO, SKIP, UNKNOWN, VALUE }
 
-data class Cell(val date: LocalDate, val kind: CellKind, val text: String)
+data class Cell(val date: LocalDate, val kind: CellKind, val text: String, val notes: String = "")
+
+/** What a sync started from the menu did, shown in a dialog. */
+data class SyncResult(val title: String, val text: String)
 
 data class HabitRow(
     val id: Long,
@@ -80,7 +84,9 @@ data class DetailData(
     val history: List<DayKind>,
     val today: LocalDate,
     val firstWeekday: DayOfWeek,
-    val streaks: List<StreakInfo>
+    val streaks: List<StreakInfo>,
+    /** Days (since 2000) whose entry has a note. */
+    val noteDays: Set<Int> = emptySet()
 )
 
 /** The fields of the create and edit dialog. */
@@ -144,7 +150,37 @@ class AppModel(val dbPath: Path) {
 
     /** List filters, like the phone's "Show archived" and "Show completed" menu items. */
     var showArchived by mutableStateOf(false)
-    var showEntered by mutableStateOf(true)
+    var showEntered by mutableStateOf(false)
+
+    var primaryOrder by mutableStateOf(settings.primaryOrder)
+        private set
+    private var secondaryOrder = settings.secondaryOrder
+
+    fun sortManually() = applyOrder(HabitList.Order.BY_POSITION)
+
+    /** Picking the current order again reverses it, as on the phone. */
+    fun sortBy(first: HabitList.Order, reversed: HabitList.Order) {
+        if (primaryOrder != first) {
+            if (primaryOrder != reversed) secondaryOrder = primaryOrder
+            applyOrder(first)
+        } else {
+            applyOrder(reversed)
+        }
+    }
+
+    private fun applyOrder(order: HabitList.Order) {
+        synchronized(lock) {
+            habitList.secondaryOrder = secondaryOrder
+            habitList.primaryOrder = order
+        }
+        primaryOrder = order
+        try {
+            settings.primaryOrder = order
+            settings.secondaryOrder = secondaryOrder
+        } catch (_: Exception) {
+        }
+        revision++
+    }
 
     var folder by mutableStateOf(settings.savedFolder())
         private set
@@ -165,6 +201,11 @@ class AppModel(val dbPath: Path) {
         private set
 
     var error by mutableStateOf<String?>(null)
+
+    val syncFailed: Boolean get() = syncStatus.startsWith("Sync failed")
+
+    /** Result of the last sync started from the menu, until its dialog is closed. */
+    var syncResult by mutableStateOf<SyncResult?>(null)
 
     /** A newer installer found on GitHub, or null. Never set when running from source. */
     var update by mutableStateOf<UpdateInfo?>(null)
@@ -192,6 +233,8 @@ class AppModel(val dbPath: Path) {
         synchronized(lock) {
             setToday(computeToday(MIDNIGHT_DELAY_HOURS, 0))
             habitList.reloadAndRecompute()
+            habitList.secondaryOrder = secondaryOrder
+            habitList.primaryOrder = primaryOrder
         }
         scheduler.scheduleAtFixedRate({ refreshToday() }, 1, 1, TimeUnit.MINUTES)
         folder?.let { startSync(it) }
@@ -289,6 +332,8 @@ class AppModel(val dbPath: Path) {
         val today = getToday()
         val theme = LightTheme()
         val matcher = HabitMatcher(isArchivedAllowed = showArchived, isEnteredAllowed = showEntered, searchQuery = query)
+        // Score and status change with every entry, so a sorted list has to be sorted again.
+        if (habitList.primaryOrder != HabitList.Order.BY_POSITION) habitList.resort()
         habitList.filter { matcher.matches(it) }.map { habit ->
             val c = theme.color(habit.color)
             HabitRow(
@@ -305,7 +350,13 @@ class AppModel(val dbPath: Path) {
         }
     }
 
-    private fun cellFor(habit: Habit, date: LocalDate): Cell {
+    /** False for a database with no habits at all, whatever the filters say. */
+    fun hasHabits(): Boolean = synchronized(lock) { habitList.any() }
+
+    private fun cellFor(habit: Habit, date: LocalDate): Cell =
+        stateFor(habit, date).copy(notes = habit.originalEntries.get(date).notes)
+
+    private fun stateFor(habit: Habit, date: LocalDate): Cell {
         val entry = habit.computedEntries.get(date)
         if (habit.isTimeOfDay) {
             val minutes = TimeOfDay.minutesOrNull(habit.originalEntries.get(date).value)
@@ -342,29 +393,41 @@ class AppModel(val dbPath: Path) {
         }
     }
 
+    fun currentNote(habitId: Long, date: LocalDate): String = synchronized(lock) {
+        habitList.getById(habitId)?.originalEntries?.get(date)?.notes ?: ""
+    }
+
+    /** Changes only the note of a day; its value stays as it is. */
+    fun setNote(habitId: Long, date: LocalDate, notes: String) = edit(habitId) { habit ->
+        val current = habit.originalEntries.get(date)
+        if (current.notes != notes.trim()) {
+            CreateRepetitionCommand(habitList, habit, date, current.value, notes.trim()).run()
+        }
+    }
+
     /** Yes/no habits cycle through the states; the other types need [setNumber] or [setTime]. */
     fun toggle(habitId: Long, date: LocalDate) = edit(habitId) { habit ->
         val current = habit.computedEntries.get(date)
         val next = Entry.nextToggleValue(current.value, isSkipEnabled = true, areQuestionMarksEnabled = true)
-        CreateRepetitionCommand(habitList, habit, date, next, current.notes).run()
+        CreateRepetitionCommand(habitList, habit, date, next, habit.originalEntries.get(date).notes).run()
     }
 
     /** Sets a yes/no cell directly to one of the [Entry] states (YES_MANUAL, NO, SKIP, UNKNOWN). */
     fun setState(habitId: Long, date: LocalDate, state: Int) = edit(habitId) { habit ->
-        val current = habit.computedEntries.get(date)
-        CreateRepetitionCommand(habitList, habit, date, state, current.notes).run()
+        CreateRepetitionCommand(habitList, habit, date, state, habit.originalEntries.get(date).notes).run()
     }
 
-    fun setNumber(habitId: Long, date: LocalDate, value: Double?) = edit(habitId) { habit ->
-        val notes = habit.computedEntries.get(date).notes
+    /** A null [notes] keeps the note the day already has. */
+    fun setNumber(habitId: Long, date: LocalDate, value: Double?, notes: String? = null) = edit(habitId) { habit ->
         val stored = if (value == null) Entry.UNKNOWN else (value * 1000).roundToInt()
-        CreateRepetitionCommand(habitList, habit, date, stored, notes).run()
+        val note = notes?.trim() ?: habit.originalEntries.get(date).notes
+        CreateRepetitionCommand(habitList, habit, date, stored, note).run()
     }
 
-    fun setTime(habitId: Long, date: LocalDate, minutes: Int?) = edit(habitId) { habit ->
-        val notes = habit.computedEntries.get(date).notes
+    fun setTime(habitId: Long, date: LocalDate, minutes: Int?, notes: String? = null) = edit(habitId) { habit ->
         val stored = if (minutes == null) Entry.UNKNOWN else TimeOfDay.encode(minutes)
-        CreateRepetitionCommand(habitList, habit, date, stored, notes).run()
+        val note = notes?.trim() ?: habit.originalEntries.get(date).notes
+        CreateRepetitionCommand(habitList, habit, date, stored, note).run()
     }
 
     /**
@@ -424,7 +487,8 @@ class AppModel(val dbPath: Path) {
             },
             today = history.today,
             firstWeekday = history.firstWeekday,
-            streaks = streaks.bestStreaks.map { StreakInfo(it.start, it.end, it.length) }
+            streaks = streaks.bestStreaks.map { StreakInfo(it.start, it.end, it.length) },
+            noteDays = habit.originalEntries.getKnown().filter { it.notes.isNotBlank() }.map { it.date.daysSince2000 }.toSet()
         )
     }
 
@@ -619,24 +683,32 @@ class AppModel(val dbPath: Path) {
         syncStatus = "Sync failed: ${e.message ?: e.javaClass.simpleName}"
     }
 
-    private fun runManual(label: String, up: Boolean, down: Boolean, round: (DesktopSync) -> SyncReport) {
+    private fun runManual(title: String, label: String, up: Boolean, down: Boolean, round: (DesktopSync) -> SyncReport) {
         val d = desktop ?: return
         syncing = true
         syncStatus = label
         scheduler.execute {
             try {
                 handleReport(round(d), up, down)
+                val lines = listOfNotNull(
+                    uploadStatus.takeIf { up }?.let { if (down) "Upload: $it" else it },
+                    downloadStatus.takeIf { down }?.let { if (up) "Download: $it" else it }
+                )
+                syncResult = SyncResult(title, lines.joinToString("\n\n"))
             } catch (e: Exception) {
                 handleError(e)
+                syncResult = SyncResult(title, syncStatus)
             }
         }
     }
 
     /** Sends this device's file now, even if nothing changed, and checks it is in the folder. */
-    fun uploadNow() = runManual("Uploading…", up = true, down = false) { it.uploadOnce(force = true) }
+    fun uploadNow() = runManual("Upload", "Uploading…", up = true, down = false) { it.uploadOnce(force = true) }
 
     /** Reads the other devices' files now, without sending anything. */
-    fun downloadNow() = runManual("Downloading…", up = false, down = true) { it.downloadOnce() }
+    fun downloadNow() = runManual("Download", "Downloading…", up = false, down = true) { it.downloadOnce() }
+
+    fun syncBothNow() = runManual("Upload and download", "Syncing…", up = true, down = true) { it.syncOnce() }
 
     /** Shares a local edit soon, waiting a few seconds so a burst of edits is sent once. */
     private fun syncSoon() {
