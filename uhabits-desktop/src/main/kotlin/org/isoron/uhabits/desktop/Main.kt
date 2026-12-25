@@ -28,6 +28,7 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.delay
 import org.isoron.platform.io.getVersion
 import org.isoron.uhabits.core.database.HabitRepository
+import org.isoron.uhabits.core.sync.FileSyncFolder
 import org.isoron.uhabits.core.sync.SyncReport
 import org.isoron.uhabits.core.sync.SyncRepository
 import java.nio.file.Files
@@ -206,13 +207,14 @@ private fun openWindow(dbPath: Path) {
             title = "My Habits",
             icon = remember { BitmapPainter(useResource("icon.png", ::loadImageBitmap)) },
             state = windowState,
-            // Ctrl + / Ctrl - / Ctrl 0, like a browser.
+            // Ctrl + / Ctrl - / Ctrl 0 / Ctrl F, like a browser.
             onPreviewKeyEvent = { event ->
                 if (event.type == KeyEventType.KeyDown && event.isCtrlPressed) {
                     when (event.key) {
                         Key.Equals, Key.Plus, Key.NumPadAdd -> { model.zoomBy(ZOOM_STEP); true }
                         Key.Minus, Key.NumPadSubtract -> { model.zoomBy(-ZOOM_STEP); true }
                         Key.Zero, Key.NumPad0 -> { model.resetZoom(); true }
+                        Key.F -> { model.openSearch(); true }
                         else -> false
                     }
                 } else {

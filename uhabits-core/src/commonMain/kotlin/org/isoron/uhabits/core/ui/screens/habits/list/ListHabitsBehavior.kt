@@ -27,7 +27,6 @@ import org.isoron.uhabits.core.commands.CreateRepetitionCommand
 import org.isoron.uhabits.core.commands.RenameCategoryCommand
 import org.isoron.uhabits.core.commands.ReorderHabitCommand
 import org.isoron.uhabits.core.commands.ReorderTarget
-import org.isoron.uhabits.core.models.Entry.Companion.UNKNOWN
 import org.isoron.uhabits.core.models.Entry.Companion.YES_MANUAL
 import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.HabitType
@@ -60,10 +59,9 @@ open class ListHabitsBehavior(
         val habit = habitList.getById(habitId) ?: return
         val entry = habit.computedEntries.get(date)
         if (habit.isTimeOfDay) {
-            val oldMinutes = TimeOfDay.minutesOrNull(habit.originalEntries.get(date).value)
-            screen.showTimePopup(oldMinutes) { newMinutes: Int? ->
-                val value = newMinutes?.let { TimeOfDay.encode(it) } ?: UNKNOWN
-                if (newMinutes != null && newMinutes != oldMinutes) screen.showConfetti(habit.color, x, y)
+            val oldValue = habit.originalEntries.get(date).value
+            screen.showTimePopup(oldValue) { value: Int ->
+                if (TimeOfDay.isTime(value) && value != oldValue) screen.showConfetti(habit.color, x, y)
                 commandRunner.run(CreateRepetitionCommand(habitList, habit, date, value, entry.notes))
             }
         } else if (habit.type == HabitType.NUMERICAL) {
@@ -188,11 +186,12 @@ open class ListHabitsBehavior(
             notes: String,
             callback: NumberPickerCallback
         )
-        /** Asks for a time of day. The callback receives minutes since midnight, or null to clear. */
-        fun showTimePopup(
-            minutes: Int?,
-            callback: (Int?) -> Unit
-        )
+
+        /**
+         * Asks for a time of day. [value] is the current entry value, and the callback receives the
+         * new one: an encoded time, SKIP, or UNKNOWN to clear.
+         */
+        fun showTimePopup(value: Int, callback: (Int) -> Unit)
         fun showCheckmarkPopup(
             selectedValue: Int,
             notes: String,

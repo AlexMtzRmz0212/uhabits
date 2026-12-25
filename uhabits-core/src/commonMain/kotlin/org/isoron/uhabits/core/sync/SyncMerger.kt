@@ -9,8 +9,10 @@ import org.isoron.uhabits.core.DATABASE_VERSION
 import org.isoron.uhabits.core.database.EntryData
 import org.isoron.uhabits.core.database.EntryRepository
 import org.isoron.uhabits.core.database.HabitRepository
+import org.isoron.uhabits.core.models.Entry
 
-data class MergeResult(val applied: Int, val ignored: Int) {
+/** [applied] counts records taken from the file; [changes] are the ones that look different here. */
+data class MergeResult(val applied: Int, val ignored: Int, val changes: List<SyncChange> = emptyList()) {
     val changed: Boolean get() = applied > 0
 }
 
@@ -40,6 +42,24 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
         var applied = 0
         var ignored = 0
         var habitsChanged = false
+        val changes = mutableListOf<SyncChange>()
+        val habitsBefore = habits.findAll().associateBy { it.uuid }
+        val habitsNow by lazy { habits.findAll().associateBy { it.uuid } }
+        // Days of a habit that arrives or goes as a whole are not listed one by one.
+        val whole = snapshot.records.mapNotNull {
+            when {
+                it is HabitRecord && it.data.uuid !in habitsBefore -> it.data.uuid
+                it is TombstoneRecord && it.key.startsWith("h:") -> it.key.removePrefix("h:")
+                else -> null
+            }
+        }.toSet()
+
+        fun noteDay(uuid: String, timestamp: Long, value: Int, notes: String) {
+            if (uuid in whole) return
+            val habit = habitsNow[uuid] ?: return
+            val old = day(habit.id!!, timestamp / SyncRepository.MILLIS_PER_DAY)
+            SyncDiff.entry(habit, timestamp, old.first, old.second, value, notes)?.let { changes.add(it) }
+        }
 
         db.begin()
         try {
@@ -58,12 +78,26 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
                         ignored++
                         continue
                     }
+                    // Looked at before applying, while the old values are still there.
+                    when (r) {
+                        is HabitRecord -> {}
+                        is EntryRecord -> noteDay(r.habitUuid, r.timestamp, r.value, r.notes)
+                        is TombstoneRecord -> {
+                            val parts = r.key.split(":")
+                            if (parts[0] == "e") {
+                                noteDay(parts[1], parts[2].toLong() * SyncRepository.MILLIS_PER_DAY, Entry.UNKNOWN, "")
+                            } else {
+                                habitsBefore[parts[1]]?.let { changes.add(SyncDiff.deleted(it)) }
+                            }
+                        }
+                    }
                     val done = when (r) {
                         is HabitRecord -> applyHabit(r).also { habitsChanged = habitsChanged || it }
                         is EntryRecord -> applyEntry(r)
                         is TombstoneRecord -> applyTombstone(r).also { habitsChanged = habitsChanged || r.key.startsWith("h:") }
                     }
                     if (done) applied++ else ignored++
+                    if (done && r is HabitRecord) changes.addAll(SyncDiff.habit(habitsBefore[r.data.uuid], r.data))
                 }
                 if (habitsChanged) normalizePositions()
             }
@@ -72,7 +106,7 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
             db.run("ROLLBACK")
             throw e
         }
-        return MergeResult(applied, ignored)
+        return MergeResult(applied, ignored, changes.distinctBy { it.key })
     }
 
     private fun applyHabit(r: HabitRecord): Boolean {
@@ -114,6 +148,17 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
         }
         sync.applyRemote(r.key, r.hlc, deleted = true)
         return true
+    }
+
+    /** The value and note stored for a day, or UNKNOWN and no note. */
+    private fun day(habitId: Long, epochDay: Long): Pair<Int, String> {
+        val from = epochDay * SyncRepository.MILLIS_PER_DAY
+        val to = from + SyncRepository.MILLIS_PER_DAY
+        var found = Pair(Entry.UNKNOWN, "")
+        db.query("select value, notes from Repetitions where habit = $habitId and timestamp >= $from and timestamp < $to") {
+            found = Pair(it.getInt(0), it.getTextOrNull(1) ?: "")
+        }
+        return found
     }
 
     private fun deleteDay(habitId: Long, epochDay: Long) {

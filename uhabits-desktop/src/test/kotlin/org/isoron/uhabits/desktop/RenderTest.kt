@@ -96,8 +96,8 @@ class RenderTest {
         val m = AppModel(dbPath).also { model = it }
         assertEquals(listOf("Water"), m.rows(7, "wat").map { it.name })
         assertEquals(listOf("Read 20 minutes"), m.rows(7, "  READ ").map { it.name })
-        // The category is not searched, as on the phone.
-        assertTrue(m.rows(7, "Health").isEmpty())
+        // The category is searched too, as on the phone.
+        assertEquals(listOf("Water"), m.rows(7, "Health").map { it.name })
         assertEquals(3, m.rows(7, "").size)
 
         m.skipSync()
@@ -306,11 +306,50 @@ class RenderTest {
         assertEquals("06:00", row.cells[2].text) // 6.0 hours
     }
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test
+    fun testDescriptionAndGoingBack() {
+        val dbPath = tmp.resolve("uhabits.db")
+        seed(dbPath)
+        val m = AppModel(dbPath).also { model = it }
+        m.skipSync()
+        val id = m.rows(7).first { it.name == "Water" }.id
+        val description = "Keep a bottle on the desk and refill it after lunch."
+        assertEquals(null, m.saveHabit(id, m.editorFor(id)!!.copy(description = description)))
+        assertEquals(description, m.detail(id, 1)!!.description)
+
+        m.openSearch()
+        m.openHabitId = id
+        assertTrue(render(m, "detail-description", height = 500).size > 1000)
+
+        val scene = ImageComposeScene(width = 1000, height = 500, density = Density(1f)) { App(m) }
+        fun pressBack() {
+            scene.render()
+            scene.sendPointerEvent(
+                androidx.compose.ui.input.pointer.PointerEventType.Press,
+                androidx.compose.ui.geometry.Offset(400f, 300f),
+                button = androidx.compose.ui.input.pointer.PointerButton.Back
+            )
+        }
+        pressBack()
+        assertEquals(null, m.openHabitId)
+        assertTrue(m.searching)
+        pressBack()
+        assertTrue(!m.searching)
+        scene.close()
+
+        // Ctrl+F from a habit's screen goes back to the list with the search open.
+        m.openHabitId = id
+        m.openSearch()
+        assertEquals(null, m.openHabitId)
+        assertTrue(m.searching)
+    }
+
     @Test
     fun testTimeDialogRendersAsClock() {
         val scene = ImageComposeScene(width = 700, height = 700, density = Density(1f)) {
             androidx.compose.material3.MaterialTheme {
-                ValueDialog("Wake up", org.isoron.platform.time.LocalDate(2026, 11, 7), true, "", 400.0, "Slept late", {}, {}, { _, _ -> })
+                ValueDialog("Wake up", org.isoron.platform.time.LocalDate(2026, 11, 7), true, "", 400.0, "Slept late", {}, {}, {}, { _, _ -> })
             }
         }
         val bytes = scene.render().encodeToData(EncodedImageFormat.PNG)!!.bytes

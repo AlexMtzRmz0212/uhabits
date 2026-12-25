@@ -27,10 +27,14 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.text.InputType
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import androidx.appcompat.app.AlertDialog
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
@@ -75,7 +79,7 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
                 val flags =
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 requireContext().contentResolver.takePersistableUriPermission(uri, flags)
-                sharedPrefs?.edit()?.putString(SyncManager.PREF_FOLDER, uri.toString())?.apply()
+                SyncManager(requireContext()).useFolder(uri)
                 SyncManager.updateSchedule(requireContext())
                 SyncManager.requestSync(requireContext(), minGapMillis = 0)
                 updateSyncSummaries()
@@ -163,6 +167,10 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
                 startActivityForResult(intent, SYNC_FOLDER_REQUEST_CODE)
                 return true
             }
+            "syncServer" -> {
+                showServerDialog()
+                return true
+            }
             "syncUpload", "syncDownload", "syncNow" -> {
                 val direction = when (preference.key) {
                     "syncUpload" -> SyncManager.Direction.UPLOAD
@@ -170,8 +178,15 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
                     else -> SyncManager.Direction.BOTH
                 }
                 sharedPrefs?.edit()?.putBoolean(SyncManager.PREF_RUNNING, true)?.apply()
-                // The result lands in the preference summaries through the shared preferences.
-                SyncManager.syncWithResult(requireContext().applicationContext, direction) {}
+                // The status also lands in the preference summaries through the shared preferences.
+                SyncManager.syncWithResult(requireContext().applicationContext, direction) { summary ->
+                    if (isAdded) {
+                        AlertDialog.Builder(requireContext())
+                            .setMessage(summary)
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show()
+                    }
+                }
                 return true
             }
             "publicBackupFolder" -> {
@@ -269,15 +284,60 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
         val manager = SyncManager(requireContext())
         val folderPref = findPreference("syncFolder")
         val uri = manager.folderUri
-        folderPref.summary = if (uri == null) getString(R.string.no_sync_folder_selected) else (fullPathFor(uri) ?: uri.toString())
+        val server = manager.serverAddress
+        folderPref.summary = if (uri == null || server != null) {
+            getString(R.string.no_sync_folder_selected)
+        } else {
+            fullPathFor(uri) ?: uri.toString()
+        }
+        findPreference("syncServer")?.summary = server ?: getString(R.string.sync_server_unused)
         val running = sharedPrefs?.getBoolean(SyncManager.PREF_RUNNING, false) ?: false
         for (key in listOf("syncUpload", "syncDownload", "syncNow")) {
-            findPreference(key)?.isEnabled = uri != null && !running
+            findPreference(key)?.isEnabled = manager.isEnabled && !running
         }
         findPreference("syncUpload")?.summary =
             if (running) getString(R.string.sync_running) else manager.uploadStatus ?: getString(R.string.sync_never)
         findPreference("syncDownload")?.summary =
             if (running) getString(R.string.sync_running) else manager.downloadStatus ?: getString(R.string.sync_never)
+    }
+
+    private fun showServerDialog() {
+        val context = requireContext()
+        val address = EditText(context).apply {
+            setHint(R.string.sync_server_address)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(sharedPrefs?.getString(SyncManager.PREF_SERVER_ADDRESS, ""))
+        }
+        val password = EditText(context).apply {
+            setHint(R.string.sync_server_password)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val padding = (20 * resources.displayMetrics.density).toInt()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, padding / 2, padding, 0)
+            addView(address)
+            addView(password)
+        }
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(R.string.sync_server)
+            .setView(content)
+            .setPositiveButton(R.string.sync_server_use, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.show()
+        // Set after showing, so that a bad address keeps the dialog open.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            try {
+                SyncManager(context).useServer(address.text.toString(), password.text.toString())
+                SyncManager.updateSchedule(context)
+                SyncManager.requestSync(context, minGapMillis = 0)
+                updateSyncSummaries()
+                dialog.dismiss()
+            } catch (e: IllegalArgumentException) {
+                address.error = e.message
+            }
+        }
     }
 
     private fun updatePublicBackupFolderSummary() {

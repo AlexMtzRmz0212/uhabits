@@ -48,7 +48,8 @@ class ListHabitsMenu(
     @ActivityContext context: Context,
     private val preferences: Preferences,
     private val themeSwitcher: ThemeSwitcher,
-    val behavior: ListHabitsMenuBehavior
+    val behavior: ListHabitsMenuBehavior,
+    private val rootView: Lazy<ListHabitsRootView>
 ) {
     val activity = context as AppCompatActivity
     private var menu: Menu? = null
@@ -215,6 +216,7 @@ class ListHabitsMenu(
 
             R.id.actionHideArchived -> {
                 behavior.onToggleShowArchived()
+                if (preferences.showArchived) rootView.value.listView.revealFromCenter()
                 activity.invalidateOptionsMenu()
                 return true
             }

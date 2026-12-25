@@ -34,7 +34,11 @@ data class SyncReport(
     /** When this device's own file was last changed on disk (epoch ms), if the folder can tell. */
     val ownModified: Long? = null,
     /** After writing this device's own file: whether reading it back gave the same content. Null if nothing was written. */
-    val ownVerified: Boolean? = null
+    val ownVerified: Boolean? = null,
+    /** What this round changed here. */
+    val received: List<SyncChange> = emptyList(),
+    /** What this round sent that the file did not say before. */
+    val sent: List<SyncChange> = emptyList()
 ) {
     val changed: Boolean get() = applied > 0
 }
@@ -50,6 +54,7 @@ class SyncEngine(
 ) {
     private val merger = SyncMerger(db, sync)
     private val exporter = SyncExporter(db, sync)
+    private val log = SyncChangeLog(sync)
 
     private val ownFileName get() = sync.deviceId + FILE_SUFFIX
 
@@ -61,6 +66,7 @@ class SyncEngine(
         var unreadable = 0
         val peerInfo = mutableListOf<String>()
         val errors = mutableListOf<String>()
+        val received = mutableListOf<SyncChange>()
         var peerModified: Long? = null
 
         val listing = folder.listFiles()
@@ -77,14 +83,17 @@ class SyncEngine(
             val hash = hash(text)
             if (sync.getState(PEER_HASH + name) == hash) continue
             try {
-                applied += merger.merge(SyncFile.decode(text)).applied
+                val result = merger.merge(SyncFile.decode(text))
+                applied += result.applied
+                received.addAll(result.changes)
+                log.add(SyncChangeLog.RECEIVED, result.changes)
                 sync.setState(PEER_HASH + name, hash)
                 peers++
             } catch (e: UnsupportedSyncFileException) {
                 errors.add("$name: ${e.message}")
             }
         }
-        return SyncReport(peers, applied, false, errors, seen, unreadable, peerInfo, peerModified)
+        return SyncReport(peers, applied, false, errors, seen, unreadable, peerInfo, peerModified, received = received)
     }
 
     /**
@@ -92,13 +101,17 @@ class SyncEngine(
      * reads it back to check it really is in the folder.
      */
     fun upload(force: Boolean = false): SyncReport {
-        val text = SyncFile.encode(exporter.snapshot())
+        val snapshot = exporter.snapshot()
+        val text = SyncFile.encode(snapshot)
         val hash = hash(text)
         val missing = ownFileName !in folder.listFiles()
         val wrote = force || missing || sync.getState(OWN_HASH) != hash
         var verified: Boolean? = null
+        var sent = emptyList<SyncChange>()
         if (wrote) {
+            sent = if (missing) emptyList() else changesSinceLastUpload(snapshot)
             folder.write(ownFileName, text)
+            log.add(SyncChangeLog.SENT, sent)
             sync.setState(OWN_HASH, hash)
             verified = folder.read(ownFileName)?.let { hash(it) == hash } ?: false
         }
@@ -108,9 +121,29 @@ class SyncEngine(
             wrote,
             emptyList(),
             ownModified = folder.lastModified(ownFileName),
-            ownVerified = verified
+            ownVerified = verified,
+            sent = sent
         )
     }
+
+    private fun changesSinceLastUpload(snapshot: SyncSnapshot): List<SyncChange> {
+        val previous = folder.read(ownFileName) ?: return emptyList()
+        return try {
+            SyncDiff.between(SyncFile.decode(previous), snapshot, sync.deviceId)
+        } catch (e: UnsupportedSyncFileException) {
+            // A damaged file is about to be replaced; there is just nothing to compare with.
+            emptyList()
+        }
+    }
+
+    /**
+     * Everything syncing has moved since this was last asked, including by syncs nobody saw. Each
+     * half is only forgotten once it has been asked for.
+     */
+    fun takeChanges(received: Boolean = true, sent: Boolean = true) = SyncChanges(
+        if (received) log.take(SyncChangeLog.RECEIVED) else emptyList(),
+        if (sent) log.take(SyncChangeLog.SENT) else emptyList()
+    )
 
     fun syncOnce(): SyncReport {
         val down = download()
@@ -118,7 +151,8 @@ class SyncEngine(
         return down.copy(
             wroteOwnFile = up.wroteOwnFile,
             ownModified = up.ownModified,
-            ownVerified = up.ownVerified
+            ownVerified = up.ownVerified,
+            sent = up.sent
         )
     }
 

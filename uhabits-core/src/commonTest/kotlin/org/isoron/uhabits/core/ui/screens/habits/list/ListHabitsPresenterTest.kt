@@ -55,6 +55,20 @@ class ListHabitsPresenterTest : BaseUnitTest() {
 
         val expected = ListHabitsState(
             items = listOf(
+                // Archived, and still found by the search.
+                HabitCardState(
+                    id = 3,
+                    name = "Delta",
+                    color = PaletteColor(0),
+                    unit = "",
+                    isNumerical = false,
+                    archived = true,
+                    score = 0.0,
+                    checkmarks = listOf(-1, -1, -1),
+                    completed = listOf(false, false, false),
+                    notes = listOf("", "", ""),
+                    category = ""
+                ),
                 HabitCardState(
                     id = 2,
                     name = "Gamma",

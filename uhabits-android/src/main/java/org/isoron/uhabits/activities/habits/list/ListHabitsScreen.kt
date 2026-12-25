@@ -82,7 +82,7 @@ import org.isoron.uhabits.utils.restartWithFade
 import org.isoron.uhabits.utils.showMessage
 import org.isoron.uhabits.utils.showSendEmailScreen
 import org.isoron.uhabits.utils.showSendFileScreen
-import org.isoron.uhabits.utils.showTimeOfDayDialog
+import org.isoron.uhabits.utils.showTimeEntryDialog
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -151,8 +151,6 @@ class ListHabitsScreen(
         val msg = getExecuteString(command)
         if (msg != null) activity.showMessage(msg)
         refresh()
-        // Send the edit to the sync folder soon, instead of waiting until the app is closed.
-        org.isoron.uhabits.sync.SyncManager.requestSyncSoon(activity.applicationContext)
     }
 
     fun onResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -324,8 +322,8 @@ class ListHabitsScreen(
         dialog.dismissCurrentAndShow(fm, "numberDialog")
     }
 
-    override fun showTimePopup(minutes: Int?, callback: (Int?) -> Unit) {
-        showTimeOfDayDialog(context, minutes, callback)
+    override fun showTimePopup(value: Int, callback: (Int) -> Unit) {
+        showTimeEntryDialog(context, value, callback)
     }
 
     override fun showCheckmarkPopup(

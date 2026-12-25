@@ -26,8 +26,11 @@ import android.os.Parcelable
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewAnimationUtils
+import androidx.core.animation.doOnEnd
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnPreDraw
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.ItemTouchHelper.DOWN
 import androidx.recyclerview.widget.ItemTouchHelper.UP
@@ -38,6 +41,7 @@ import org.isoron.platform.time.LocalDate
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.views.BundleSavedState
 import org.isoron.uhabits.inject.ActivityContext
+import kotlin.math.hypot
 
 @Inject
 class HabitCardListViewFactory(
@@ -104,6 +108,27 @@ class HabitCardListView(
         }
     }
 
+    /**
+     * Shows the list as it now is with a circle growing from its middle, instead of the rows
+     * sliding in from the top. Call it right after changing what the list holds.
+     */
+    fun revealFromCenter() {
+        val animator = itemAnimator
+        itemAnimator = null
+        doOnPreDraw {
+            val reveal = ViewAnimationUtils.createCircularReveal(
+                this,
+                width / 2,
+                height / 2,
+                0f,
+                hypot(width / 2f, height / 2f)
+            )
+            reveal.duration = REVEAL_MILLIS
+            reveal.doOnEnd { itemAnimator = animator }
+            reveal.start()
+        }
+    }
+
     fun createHabitCardView(): HabitCardView {
         return cardViewFactory.create()
     }
@@ -156,6 +181,10 @@ class HabitCardListView(
             putInt("dataOffset", dataOffset)
         }
         return BundleSavedState(superState, bundle)
+    }
+
+    private companion object {
+        const val REVEAL_MILLIS = 500L
     }
 
     interface Controller {

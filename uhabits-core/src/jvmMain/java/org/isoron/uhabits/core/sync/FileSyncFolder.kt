@@ -1,6 +1,5 @@
-package org.isoron.uhabits.desktop
+package org.isoron.uhabits.core.sync
 
-import org.isoron.uhabits.core.sync.SyncFolder
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files

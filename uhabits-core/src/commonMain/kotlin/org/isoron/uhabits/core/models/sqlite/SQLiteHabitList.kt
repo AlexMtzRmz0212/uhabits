@@ -143,6 +143,9 @@ class SQLiteHabitList(private val modelFactory: ModelFactory) : HabitList() {
         h.originalEntries.clear()
         repository.delete(h.id!!)
         rebuildOrder()
+        // Keep the loaded habits in step, or a later edit would write an old position back.
+        val positions = repository.findAll().associate { it.id to it.position }
+        for (other in list) positions[other.id]?.let { other.position = it }
         observable.notifyListeners()
     }
 
@@ -157,62 +160,36 @@ class SQLiteHabitList(private val modelFactory: ModelFactory) : HabitList() {
     @Synchronized
     override fun reorder(from: Habit, to: Habit) {
         loadRecords()
-        val fromPos = from.position
-        val toPos = to.position
         list.reorder(from, to)
-        if (toPos < fromPos) {
-            repository.execSQL(
-                "update habits set position = position + 1 " +
-                    "where position >= $toPos and position < $fromPos"
-            )
-        } else {
-            repository.execSQL(
-                "update habits set position = position - 1 " +
-                    "where position > $fromPos and position <= $toPos"
-            )
-        }
-        repository.touchPositions(minOf(fromPos, toPos), maxOf(fromPos, toPos))
-        val data = copyFrom(from)
-        data.position = toPos
-        repository.update(data)
+        savePositions()
         observable.notifyListeners()
     }
 
     @Synchronized
     override fun moveBefore(habit: Habit, ref: Habit) {
-        move(habit, ref, before = true)
+        loadRecords()
+        list.moveBefore(habit, ref)
+        savePositions()
+        observable.notifyListeners()
     }
 
     @Synchronized
     override fun moveAfter(habit: Habit, ref: Habit) {
-        move(habit, ref, before = false)
+        loadRecords()
+        list.moveAfter(habit, ref)
+        savePositions()
+        observable.notifyListeners()
     }
 
-    private fun move(habit: Habit, ref: Habit, before: Boolean) {
-        loadRecords()
-        check(primaryOrder == Order.BY_POSITION) { "cannot move habit in a list that is not in BY_POSITION order" }
-        require(list.indexOf(habit) >= 0) { "list does not contain habit" }
-        require(list.indexOf(ref) >= 0) { "list does not contain reference habit" }
-        require(habit != ref) { "habit and reference habit must differ" }
-        val fromPos = habit.position
-        if (before) list.moveBefore(habit, ref) else list.moveAfter(habit, ref)
-        val toPos = habit.position
-        if (toPos < fromPos) {
-            repository.execSQL(
-                "update habits set position = position + 1 " +
-                    "where position >= $toPos and position < $fromPos"
-            )
-        } else if (toPos > fromPos) {
-            repository.execSQL(
-                "update habits set position = position - 1 " +
-                    "where position > $fromPos and position <= $toPos"
-            )
+    /**
+     * Writes every habit whose position changed. The list is grouped by category, so moving one
+     * habit can renumber others that are stored far from it.
+     */
+    private fun savePositions() {
+        val stored = repository.findAll().associate { it.id to it.position }
+        for (h in list) {
+            if (stored[h.id] != h.position) repository.update(copyFrom(h))
         }
-        repository.touchPositions(minOf(fromPos, toPos), maxOf(fromPos, toPos))
-        val data = copyFrom(habit)
-        data.position = toPos
-        repository.update(data)
-        observable.notifyListeners()
     }
 
     @Synchronized

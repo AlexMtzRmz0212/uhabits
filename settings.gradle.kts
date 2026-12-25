@@ -11,7 +11,7 @@ pluginManagement {
     }
 }
 
-include(":uhabits-android", ":uhabits-core", ":uhabits-desktop")
+include(":uhabits-android", ":uhabits-core", ":uhabits-desktop", ":uhabits-mcp")
 dependencyResolutionManagement {
     @Suppress("UnstableApiUsage")
     repositories {
@@ -29,4 +29,4 @@ dependencyResolutionManagement {
     }
 }
 
-include(":uhabits-android", ":uhabits-core", ":uhabits-desktop")
+include(":uhabits-android", ":uhabits-core", ":uhabits-desktop", ":uhabits-mcp")

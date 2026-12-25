@@ -6,22 +6,27 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +49,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.isoron.uhabits.core.models.HabitList.Order
@@ -63,25 +69,22 @@ private fun chooseSyncFolder(model: AppModel) {
 /** The phone's toolbar: the title, then search, sync, add, filter and the overflow menu. */
 @Composable
 internal fun TopBar(model: AppModel, onNew: () -> Unit) {
-    var searching by remember { mutableStateOf(model.searchQuery.isNotEmpty()) }
     Row(
         modifier = Modifier.fillMaxWidth().background(BAR).height(56.dp).padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        if (searching) {
+        if (model.searching) {
             SearchField(
                 model.searchQuery,
+                focusRequests = model.searchFocusRequests,
                 onChange = { model.searchQuery = it },
-                onClose = {
-                    model.searchQuery = ""
-                    searching = false
-                },
+                onClose = model::closeSearch,
                 modifier = Modifier.weight(1f)
             )
         } else {
             Text("Habits", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            BarButton(FA_SEARCH, "Search") { searching = true }
+            BarButton(FA_SEARCH, "Search (Ctrl+F)") { model.openSearch() }
         }
         SyncButton(model)
         BarButton(FA_PLUS, "Add habit", onClick = onNew)
@@ -146,7 +149,7 @@ private fun SyncButton(model: AppModel) {
                 open = false
                 action()
             }
-            if (model.folder == null) {
+            if (!model.syncConfigured) {
                 MenuLine("Set up sync…") { pick { chooseSyncFolder(model) } }
             } else {
                 MenuLine("Upload", enabled = !model.syncing) { pick { model.uploadNow() } }
@@ -216,6 +219,7 @@ private fun FilterButton(model: AppModel) {
 private fun OverflowButton(model: AppModel) {
     var open by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
+    var serverForm by remember { mutableStateOf(false) }
     Box {
         BarButton(FA_MORE, "More") { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -223,11 +227,13 @@ private fun OverflowButton(model: AppModel) {
                 open = false
                 action()
             }
-            MenuLine("Sync folder…") { pick { chooseSyncFolder(model) } }
+            MenuLine("Sync folder…", trailing = if (model.folder != null) "✓" else "") { pick { chooseSyncFolder(model) } }
+            MenuLine("My server…", trailing = if (model.server != null) "✓" else "") { pick { serverForm = true } }
             MenuLine("Check for updates") { pick { model.checkForUpdateNow() } }
             MenuLine("About") { pick { about = true } }
         }
     }
+    if (serverForm) ServerDialog(model) { serverForm = false }
     if (about) {
         AlertDialog(
             onDismissRequest = { about = false },
@@ -236,12 +242,50 @@ private fun OverflowButton(model: AppModel) {
                 Text(
                     "Version: ${System.getProperty("jpackage.app-version") ?: "running from source"}\n" +
                         "Database: ${model.dbPath}\n" +
-                        "Sync folder: ${model.folder ?: "none"}"
+                        "Syncing with: ${model.server ?: model.folder ?: "nothing"}"
                 )
             },
             confirmButton = { TextButton(onClick = { about = false }) { Text("OK") } }
         )
     }
+}
+
+@Composable
+private fun ServerDialog(model: AppModel, onClose: () -> Unit) {
+    var address by remember { mutableStateOf(model.server.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Sync with my server") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(address, { address = it }, label = { Text("Server address") }, singleLine = true)
+                OutlinedTextField(
+                    password,
+                    { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation()
+                )
+                problem?.let { Text(it, color = Color(0xFFD32F2F), fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = address.isNotBlank() && password.isNotEmpty(),
+                onClick = {
+                    try {
+                        model.chooseServer(address, password)
+                        onClose()
+                    } catch (e: IllegalArgumentException) {
+                        problem = e.message
+                    }
+                }
+            ) { Text("Use this server") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
+    )
 }
 
 /** The answer to "Check for updates", shown under the toolbar for a few seconds. */
@@ -257,16 +301,16 @@ internal fun SyncResultDialog(model: AppModel) {
     AlertDialog(
         onDismissRequest = { model.syncResult = null },
         title = { Text(result.title) },
-        text = { Text(result.text) },
+        text = { Text(result.text, modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton(onClick = { model.syncResult = null }) { Text("OK") } }
     )
 }
 
-/** Search box that replaces the title. Matches name, question and description, like the phone. */
+/** Search box that replaces the title. Matches what the phone matches, see HabitMatcher. */
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit, onClose: () -> Unit, modifier: Modifier) {
+private fun SearchField(value: String, focusRequests: Int, onChange: (String) -> Unit, onClose: () -> Unit, modifier: Modifier) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(focusRequests) { focus.requestFocus() }
     Row(
         modifier = modifier.padding(end = 8.dp).height(36.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF4A4A4A))
             .padding(start = 14.dp, end = 4.dp),

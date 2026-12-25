@@ -1,0 +1,19 @@
+# The My Habits server (uhabits-mcp) as a container, for Vercel or any other host.
+# Vercel finds this file by its name; the server's settings are environment variables (see
+# uhabits-mcp/README.md).
+
+FROM gradle:8.11.1-jdk17 AS build
+WORKDIR /src
+COPY settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY gradle gradle
+COPY uhabits-core uhabits-core
+COPY uhabits-mcp uhabits-mcp
+# The server needs only these two modules. Leaving the apps out also means no Android SDK is needed.
+RUN sed -i 's/^include(.*/include(":uhabits-core", ":uhabits-mcp")/' settings.gradle.kts \
+    && gradle :uhabits-mcp:installDist --no-daemon --console=plain
+
+FROM eclipse-temurin:17-jre
+COPY --from=build /src/uhabits-mcp/build/install/uhabits-mcp /app
+ENV PORT=80 JAVA_OPTS="-XX:MaxRAMPercentage=70"
+EXPOSE 80
+CMD ["/app/bin/uhabits-mcp"]

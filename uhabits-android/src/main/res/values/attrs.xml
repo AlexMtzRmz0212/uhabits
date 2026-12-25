@@ -24,6 +24,7 @@
     <attr name="headerBackgroundColor" format="reference"/>
     <attr name="highlightedBackgroundColor" format="reference"/>
     <attr name="useHabitColorAsPrimary" format="boolean"/>
+    <attr name="timeDialogTheme" format="reference"/>
     <attr name="aboutScreenColor" format="reference"/>
 
     <attr name="contrast0" format="reference"/>

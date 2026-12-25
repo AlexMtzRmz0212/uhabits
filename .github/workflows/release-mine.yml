@@ -5,6 +5,8 @@ name: Release My Habits
 on:
   push:
     branches: [mine]
+    # The MCP server is not part of the apps: changing only it publishes no new release.
+    paths-ignore: ['uhabits-mcp/**', 'Dockerfile.vercel', '.dockerignore']
   workflow_dispatch:
 
 permissions:

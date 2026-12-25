@@ -21,6 +21,11 @@ compose-multiplatform = "1.10.3"
 ksp = "2.3.6"
 ktlint-plugin = "11.6.1"
 ktor = "1.6.8"
+# Only uhabits-mcp: the MCP SDK needs Ktor 3, the Android app stays on 1.x.
+ktorServer = "3.5.2"
+mcp = "0.16.0"
+postgresql = "42.7.8"
+embeddedPostgres = "2.1.1"
 ktxCoroutine = "1.10.1"
 legacy-support = "1.0.0"
 material = "1.12.0"
@@ -64,6 +69,10 @@ ktor-client-mock = { group = "io.ktor", name = "ktor-client-mock", version.ref =
 ktor-jackson = { group = "io.ktor", name = "ktor-jackson", version.ref = "ktor" }
 legacy-preference-v14 = { group = "androidx.legacy", name = "legacy-preference-v14", version.ref = "legacy-support" }
 legacy-support-v4 = { group = "androidx.legacy", name = "legacy-support-v4", version.ref = "legacy-support" }
+mcp-server = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcp" }
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
+embedded-postgres = { module = "io.zonky.test:embedded-postgres", version.ref = "embeddedPostgres" }
+ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktorServer" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 opencsv = { group = "com.opencsv", name = "opencsv", version.ref = "opencsv" }
 rules = { group = "androidx.test", name = "rules", version.ref = "rules" }

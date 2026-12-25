@@ -24,11 +24,14 @@ import android.content.Context
 import org.isoron.platform.time.computeToday
 import org.isoron.platform.time.setFirstWeekday
 import org.isoron.platform.time.setToday
+import org.isoron.uhabits.core.commands.Command
+import org.isoron.uhabits.core.commands.CommandRunner
 import org.isoron.uhabits.core.database.UnsupportedDatabaseVersionException
 import org.isoron.uhabits.core.reminders.ReminderScheduler
 import org.isoron.uhabits.core.ui.NotificationTray
 import org.isoron.uhabits.inject.HabitsApplicationComponent
 import org.isoron.uhabits.inject.create
+import org.isoron.uhabits.sync.SyncManager
 import org.isoron.uhabits.utils.DatabaseUtils
 import org.isoron.uhabits.widgets.WidgetUpdater
 import java.io.File
@@ -85,6 +88,11 @@ class HabitsApplication : Application() {
 
         notificationTray = component.notificationTray
         notificationTray.startListening()
+
+        // Registered here, not in a screen, so that widget and notification check-ins count too.
+        component.commandRunner.addListener(object : CommandRunner.Listener {
+            override fun onCommandFinished(command: Command) = SyncManager.requestSyncSoon(context)
+        })
 
         val taskRunner = component.taskRunner
         taskRunner.execute {

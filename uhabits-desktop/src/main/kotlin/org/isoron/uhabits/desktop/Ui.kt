@@ -1,30 +1,15 @@
 package org.isoron.uhabits.desktop
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.DpOffset
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,33 +19,49 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.isoron.platform.time.LocalDate
@@ -68,6 +69,8 @@ import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.HabitType
 import java.nio.file.Paths
 import javax.swing.JFileChooser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val MIN_DAYS = 3
 private const val MAX_DAYS = 14 // set both to 7 for the old fixed week
@@ -85,13 +88,19 @@ private val CARD_BG = Color(0xFFFAFAFA)
 internal val CONTRAST_60 = Color(0xFF9E9E9E)
 private val CONTRAST_80 = Color(0xFF616161)
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun App(model: AppModel) {
     MaterialTheme(colorScheme = appColors, typography = appTypography()) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(
+            modifier = Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press) {
+                if (it.button == PointerButton.Back) model.goBack()
+            },
+            color = MaterialTheme.colorScheme.background
+        ) {
             val openId = model.openHabitId
             when {
-                model.folder == null && !model.skippedSync -> SetupScreen(model)
+                !model.syncConfigured && !model.skippedSync -> SetupScreen(model)
                 openId != null -> DetailScreen(model, openId)
                 else -> MainScreen(model)
             }
@@ -245,7 +254,7 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                         query.isNotBlank() -> "No habits match your search."
                         hasHabits && !showEntered -> "Every habit already has an entry today."
                         hasHabits -> "Every habit is archived."
-                        model.folder != null -> "No habits yet. They appear here after the first sync."
+                        model.syncConfigured -> "No habits yet. They appear here after the first sync."
                         else -> "No habits yet."
                     },
                     color = Color.Gray
@@ -270,7 +279,11 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                                             CellMenuItem(FA_PEN, "Enter value…", tint) {
                                                 editing = if (row.type.isTimeOfDay) EditTarget.Time(row, cell.date)
                                                 else EditTarget.Number(row, cell.date)
-                                            },
+                                            }
+                                        ) + listOfNotNull(
+                                            CellMenuItem(FA_FORWARD, "Skip", tint, cell.kind == CellKind.SKIP) {
+                                                model.skipTime(row.id, cell.date)
+                                            }.takeIf { row.type.isTimeOfDay },
                                             CellMenuItem(FA_TIMES, "Clear", CONTRAST_60, cell.kind == CellKind.UNKNOWN) {
                                                 if (row.type.isTimeOfDay) model.setTime(row.id, cell.date, null)
                                                 else model.setNumber(row.id, cell.date, null)
@@ -329,6 +342,7 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                 initialNote = note,
                 onDismiss = close,
                 onNote = { model.setNote(id, date, it); close() },
+                onSkip = { model.skipTime(id, date, it); close() },
                 onSave = { value, notes ->
                     if (target is EditTarget.Time) model.setTime(id, date, value?.toInt(), notes)
                     else model.setNumber(id, date, value, notes)
@@ -590,10 +604,11 @@ internal fun ValueDialog(
     initialNote: String,
     onDismiss: () -> Unit,
     onNote: (String) -> Unit,
+    onSkip: (String) -> Unit,
     onSave: (Double?, String) -> Unit
 ) {
     if (isTime) {
-        TimeDialog(title, date, initial, initialNote, onDismiss, onNote, onSave)
+        TimeDialog(title, date, initial, initialNote, onDismiss, onNote, onSkip, onSave)
         return
     }
     val initialText = remember { initial?.let { AppModel.formatNumber(it) } ?: "" }
@@ -642,6 +657,7 @@ private fun TimeDialog(
     initialNote: String,
     onDismiss: () -> Unit,
     onNote: (String) -> Unit,
+    onSkip: (String) -> Unit,
     onSave: (Double?, String) -> Unit
 ) {
     val start = remember { initial?.toInt() ?: java.time.LocalTime.now().let { it.hour * 60 + it.minute } }
@@ -653,7 +669,7 @@ private fun TimeDialog(
         title = { Text(title) },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -673,6 +689,7 @@ private fun TimeDialog(
         dismissButton = {
             Row {
                 TextButton(onClick = { typing = !typing }) { Text(if (typing) "Clock" else "Keyboard") }
+                TextButton(onClick = { onSkip(notes) }) { Text("Skip") }
                 TextButton(onClick = { onSave(null, notes) }) { Text("Clear") }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }

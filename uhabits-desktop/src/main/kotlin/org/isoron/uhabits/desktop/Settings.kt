@@ -21,10 +21,38 @@ class Settings(dbPath: Path) {
         Files.newOutputStream(file).use { props.store(it, "My Habits desktop settings") }
     }
 
-    fun savedFolder(): Path? = load().getProperty("syncFolder")?.let { Paths.get(it) }
+    /** The folder to sync through, or null when there is none or the server is used instead. */
+    fun savedFolder(): Path? {
+        val props = load()
+        if (props.getProperty("syncWith") == "server") return null
+        return props.getProperty("syncFolder")?.let { Paths.get(it) }
+    }
 
     fun saveFolder(folder: Path) {
-        store(load().apply { setProperty("syncFolder", folder.toAbsolutePath().toString()) })
+        store(
+            load().apply {
+                setProperty("syncFolder", folder.toAbsolutePath().toString())
+                setProperty("syncWith", "folder")
+            }
+        )
+    }
+
+    /** Address and password of the server to sync through, or null when it is not in use. */
+    fun savedServer(): Pair<String, String>? {
+        val props = load()
+        if (props.getProperty("syncWith") != "server") return null
+        val address = props.getProperty("serverAddress") ?: return null
+        return address to props.getProperty("serverPassword", "")
+    }
+
+    fun saveServer(address: String, password: String) {
+        store(
+            load().apply {
+                setProperty("serverAddress", address)
+                setProperty("serverPassword", password)
+                setProperty("syncWith", "server")
+            }
+        )
     }
 
     /** Interface zoom (1.0 = normal), changed with Ctrl+scroll or Ctrl +/-. */

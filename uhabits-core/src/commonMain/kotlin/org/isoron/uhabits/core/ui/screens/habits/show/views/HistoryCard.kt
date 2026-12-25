@@ -31,7 +31,6 @@ import org.isoron.uhabits.core.models.Entry.Companion.YES_MANUAL
 import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.PaletteColor
-import org.isoron.uhabits.core.models.TimeOfDay
 import org.isoron.uhabits.core.preferences.Preferences
 import org.isoron.uhabits.core.ui.callbacks.CheckMarkDialogCallback
 import org.isoron.uhabits.core.ui.callbacks.NumberPickerCallback
@@ -132,8 +131,7 @@ class HistoryCardPresenter(
 
     private fun showTimePopup(date: LocalDate) {
         val entry = habit.originalEntries.get(date)
-        screen.showTimePopup(TimeOfDay.minutesOrNull(entry.value)) { newMinutes: Int? ->
-            val value = newMinutes?.let { TimeOfDay.encode(it) } ?: Entry.UNKNOWN
+        screen.showTimePopup(entry.value) { value: Int ->
             commandRunner.run(CreateRepetitionCommand(habitList, habit, date, value, entry.notes))
         }
     }
@@ -226,7 +224,7 @@ class HistoryCardPresenter(
             callback: CheckMarkDialogCallback
         )
 
-        /** Asks for a time of day. The callback receives minutes since midnight, or null to clear. */
-        fun showTimePopup(minutes: Int?, callback: (Int?) -> Unit)
+        /** Takes the current entry value and returns the new one: a time, SKIP, or UNKNOWN. */
+        fun showTimePopup(value: Int, callback: (Int) -> Unit)
     }
 }

@@ -149,6 +149,12 @@
                 app:iconSpaceReserved="false" />
 
         <Preference
+                android:key="syncServer"
+                android:title="@string/sync_server"
+                android:summary="@string/sync_server_unused"
+                app:iconSpaceReserved="false" />
+
+        <Preference
                 android:key="syncUpload"
                 android:title="@string/sync_upload"
                 android:summary="@string/sync_never"

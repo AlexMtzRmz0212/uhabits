@@ -48,16 +48,6 @@ class SyncRepository(
         habitUuid(habitId)?.let { stamp(habitKey(it), deleted = false) }
     }
 
-    /** Stamps every habit whose position is in [from]..[to]. Used after bulk position shifts. */
-    fun touchHabitsInPositions(from: Int, to: Int) {
-        if (isSuppressed) return
-        val uuids = mutableListOf<String>()
-        db.query("select uuid from Habits where position >= $from and position <= $to") { stmt ->
-            stmt.getTextOrNull(0)?.let { uuids.add(it) }
-        }
-        for (uuid in uuids) stamp(habitKey(uuid), deleted = false)
-    }
-
     fun deleteHabit(uuid: String?) {
         if (isSuppressed || uuid == null) return
         stamp(habitKey(uuid), deleted = true)

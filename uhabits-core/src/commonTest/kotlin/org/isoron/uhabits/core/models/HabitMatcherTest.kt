@@ -18,6 +18,7 @@
  */
 package org.isoron.uhabits.core.models
 
+import org.isoron.platform.time.getToday
 import org.isoron.uhabits.core.BaseUnitTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -91,6 +92,29 @@ class HabitMatcherTest : BaseUnitTest() {
 
         // No match
         assertMatches(habits, "swimming", emptyList())
+    }
+
+    @Test
+    fun testSearchMatchesCategory() {
+        val run = buildHabit("Run")
+        run.category = "Health"
+        val read = buildHabit("Read")
+        assertMatches(listOf(run, read), "heal", listOf(run))
+    }
+
+    @Test
+    fun testSearchFindsArchivedAndEnteredHabits() {
+        val archived = buildHabit("Run")
+        archived.isArchived = true
+        val entered = buildHabit("Run far")
+        entered.originalEntries.add(Entry(getToday(), Entry.YES_MANUAL))
+        entered.recompute()
+        val habits = listOf(archived, entered)
+        val hidden = HabitMatcher(isCompletedAllowed = false, isEnteredAllowed = false)
+
+        assertEquals(emptyList(), habits.filter(hidden::matches))
+        assertEquals(emptyList(), habits.filter(hidden.copy(searchQuery = "  ")::matches))
+        assertEquals(habits, habits.filter(hidden.copy(searchQuery = "run")::matches))
     }
 
     private fun assertMatches(habits: List<Habit>, query: String, expected: List<Habit>) {

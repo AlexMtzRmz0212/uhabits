@@ -99,6 +99,76 @@ class SyncEngineTest {
         b.engine.syncOnce()
     }
 
+    private fun Device.seen(received: Boolean = true, sent: Boolean = true): Pair<List<String>, List<String>> {
+        val changes = engine.takeChanges(received, sent)
+        return Pair(changes.received.map { it.text }, changes.sent.map { it.text })
+    }
+
+    /** Day 19000 since 1970 is 8 January 2022. */
+    @Test
+    fun testChangesAreListedOnBothSides() = twoDevices { a, b, _ ->
+        a.addHabit("u1", "Run")
+        a.check("u1", 19000)
+        settle(a, b)
+        // A whole new habit is one line, however many days it has.
+        assertEquals(listOf("New habit: Run"), b.seen().first)
+        a.seen()
+
+        a.check("u1", 19001)
+        a.engine.syncOnce()
+        b.engine.syncOnce()
+        assertEquals(Pair(emptyList(), listOf("Run · 9 Jan: — → ✓")), a.seen())
+        assertEquals(Pair(listOf("Run · 9 Jan: — → ✓"), emptyList()), b.seen())
+        assertEquals(Pair(emptyList(), emptyList()), b.seen())
+    }
+
+    @Test
+    fun testChangesFromSeveralSyncsAreKeptAndCombined() = twoDevices { a, b, _ ->
+        a.addHabit("u1", "Run")
+        settle(a, b)
+        a.seen()
+        b.seen()
+
+        a.check("u1", 19000)
+        a.check("u1", 19001)
+        settle(a, b)
+        a.uncheck("u1", 19000)
+        a.rename("u1", "Jog")
+        settle(a, b)
+
+        // The day that was checked and unchecked again is not news.
+        assertEquals(listOf("Run · 9 Jan: — → ✓", "Jog: edited"), b.seen().first)
+    }
+
+    @Test
+    fun testChangesOfOneHalfAreKeptWhileTheOtherIsShown() = twoDevices { a, b, _ ->
+        a.addHabit("u1", "Run")
+        settle(a, b)
+        a.seen()
+        b.check("u1", 19000)
+        settle(b, a)
+        a.check("u1", 19001)
+        settle(a, b)
+
+        assertEquals(listOf("Run · 8 Jan: — → ✓"), a.seen(sent = false).first)
+        assertEquals(listOf("Run · 9 Jan: — → ✓"), a.seen(received = false).second)
+    }
+
+    @Test
+    fun testDeletedHabitIsOneLine() = twoDevices { a, b, _ ->
+        a.addHabit("u1", "Run")
+        a.check("u1", 19000)
+        settle(a, b)
+        a.seen()
+        b.seen()
+
+        a.deleteHabit("u1")
+        settle(a, b)
+
+        assertEquals(listOf("Deleted habit: Run"), a.seen().second)
+        assertEquals(listOf("Deleted habit: Run"), b.seen().first)
+    }
+
     @Test
     fun testFileRoundTripKeepsSpecialCharacters() {
         val habit = HabitData(

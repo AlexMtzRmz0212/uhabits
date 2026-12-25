@@ -1,0 +1,13 @@
+# Only what Dockerfile.vercel copies, and nothing built or private.
+.git
+.gradle
+.idea
+**/build
+**/node_modules
+local.properties
+**/.env
+**/.secret
+**/*.jks
+**/*.keystore
+uhabits-android
+uhabits-desktop

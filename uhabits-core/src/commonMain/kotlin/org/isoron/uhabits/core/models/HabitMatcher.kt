@@ -26,20 +26,16 @@ data class HabitMatcher(
     val searchQuery: String = ""
 ) {
     fun matches(habit: Habit): Boolean {
-        if (!isArchivedAllowed && habit.isArchived) return false
         if (isReminderRequired && !habit.hasReminder()) return false
+        val q = searchQuery.trim()
+        // A search looks through everything: what is hidden from the list can still be found.
+        if (q.isNotEmpty()) {
+            return listOf(habit.name, habit.question, habit.description, habit.category)
+                .any { it.contains(q, ignoreCase = true) }
+        }
+        if (!isArchivedAllowed && habit.isArchived) return false
         if (!isCompletedAllowed && habit.isCompletedToday()) return false
         if (!isEnteredAllowed && habit.isEnteredToday()) return false
-        if (searchQuery.isNotEmpty()) {
-            val q = searchQuery.trim()
-            if (q.isNotEmpty() &&
-                !habit.name.contains(q, ignoreCase = true) &&
-                !habit.question.contains(q, ignoreCase = true) &&
-                !habit.description.contains(q, ignoreCase = true)
-            ) {
-                return false
-            }
-        }
         return true
     }
 

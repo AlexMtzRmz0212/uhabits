@@ -229,6 +229,42 @@ class SQLiteHabitListTest : BaseUnitTest() {
         all.forEachIndexed { i, r -> assertEquals(i, r.position) }
     }
 
+    /** Ids in the order the list shows them, after reading everything back from the database. */
+    private fun reloadedIds(): List<Long> {
+        (habitList as SQLiteHabitList).reload()
+        return habitList.map { it.id!! }
+    }
+
+    private fun categorize(vararg ids: Long) {
+        val habits = ids.map { habitList.getById(it)!! }
+        habits.forEach { it.category = "Health" }
+        habitList.update(habits)
+    }
+
+    @Test
+    fun testMoveBefore_keepsOrderAfterReloadWithCategories() = dbTest {
+        categorize(1L, 4L)
+        habitList.moveBefore(habitList.getById(4)!!, habitList.getById(1)!!)
+        val shown = habitList.map { it.id!! }
+        assertEquals(listOf(2L, 3L, 5L, 6L, 7L, 8L, 9L, 10L, 4L, 1L), shown)
+        assertEquals(shown, reloadedIds())
+    }
+
+    @Test
+    fun testReorder_keepsOrderAfterReloadWithCategories() = dbTest {
+        categorize(1L, 4L)
+        habitList.reorder(habitList.getById(4)!!, habitList.getById(1)!!)
+        val shown = habitList.map { it.id!! }
+        assertEquals(shown, reloadedIds())
+    }
+
+    @Test
+    fun testUpdate_afterRemoveKeepsOrder() = dbTest {
+        habitList.remove(habitList.getById(2)!!)
+        habitList.update(habitList.getById(3)!!)
+        repository.findAll().forEachIndexed { i, r -> assertEquals(i, r.position) }
+    }
+
     @Test
     fun testMoveBefore_onSortedList() = dbTest {
         habitList.primaryOrder = HabitList.Order.BY_SCORE_DESC

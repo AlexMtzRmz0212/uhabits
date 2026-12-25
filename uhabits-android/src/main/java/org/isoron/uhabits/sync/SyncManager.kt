@@ -14,16 +14,19 @@ import androidx.preference.PreferenceManager
 import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.models.sqlite.SQLiteHabitList
+import org.isoron.uhabits.core.sync.HttpSyncFolder
 import org.isoron.uhabits.core.sync.SyncEngine
+import org.isoron.uhabits.core.sync.SyncFolder
 import org.isoron.uhabits.core.sync.SyncSummary
 import org.isoron.uhabits.utils.DatabaseUtils
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Runs sync rounds against the folder chosen in settings. All rounds run one at a time on a
+ * Runs sync rounds against the folder or server chosen in settings. All rounds run one at a time on a
  * background thread. When another device's changes were applied, the habit list is reloaded and
  * the screens, widgets and reminders are refreshed.
  */
@@ -34,7 +37,43 @@ class SyncManager(context: Context) {
     val folderUri: Uri?
         get() = prefs.getString(PREF_FOLDER, null)?.let { Uri.parse(it) }
 
-    val isEnabled: Boolean get() = folderUri != null
+    /** Address of the user's server, or null when it is not the one being synced with. */
+    val serverAddress: String?
+        get() = if (prefs.getString(PREF_SYNC_WITH, null) == SYNC_WITH_SERVER) {
+            prefs.getString(PREF_SERVER_ADDRESS, null)
+        } else {
+            null
+        }
+
+    val isEnabled: Boolean get() = serverAddress != null || (!usesServer && folderUri != null)
+
+    private val usesServer: Boolean get() = prefs.getString(PREF_SYNC_WITH, null) == SYNC_WITH_SERVER
+
+    /** Syncs through a server from now on. Throws IllegalArgumentException if the address will not do. */
+    fun useServer(address: String, password: String) {
+        prefs.edit()
+            .putString(PREF_SERVER_ADDRESS, HttpSyncFolder.checkAddress(address))
+            .putString(PREF_SERVER_PASSWORD, password)
+            .putString(PREF_SYNC_WITH, SYNC_WITH_SERVER)
+            .apply()
+    }
+
+    /** Syncs through the folder at [uri] from now on. */
+    fun useFolder(uri: Uri) {
+        prefs.edit()
+            .putString(PREF_FOLDER, uri.toString())
+            .remove(PREF_SYNC_WITH)
+            .apply()
+    }
+
+    private fun openFiles(): SyncFolder? {
+        val address = serverAddress
+        if (address != null) {
+            val password = prefs.getString(PREF_SERVER_PASSWORD, "").orEmpty()
+            return HttpSyncFolder(address, password, File(context.cacheDir, "server-sync"))
+        }
+        return folderUri?.let { DocumentFileSyncFolder(context, it) }
+    }
 
     /** What the last upload did, with its time, for the settings screen. */
     val uploadStatus: String? get() = prefs.getString(PREF_UP_STATUS, null)
@@ -44,9 +83,12 @@ class SyncManager(context: Context) {
 
     fun syncNow(): String = runRound(Direction.BOTH)
 
-    /** Runs one upload, download or full round and returns a short text about it, for a toast. */
-    fun runRound(direction: Direction): String = synchronized(lock) {
-        val uri = folderUri ?: return@synchronized "No sync folder"
+    /**
+     * Runs one upload, download or full round and returns a short text about it. With [listChanges],
+     * the text also names what syncing moved since the last time it did.
+     */
+    fun runRound(direction: Direction, listChanges: Boolean = false): String = synchronized(lock) {
+        if (!isEnabled) return@synchronized "Sync is not set up"
         var summary = ""
         lastStart.set(System.currentTimeMillis())
         prefs.edit().putBoolean(PREF_RUNNING, true).apply()
@@ -60,7 +102,7 @@ class SyncManager(context: Context) {
                 sync.setState(FIRST_SYNC_BACKUP, "done")
             }
 
-            val engine = SyncEngine(factory.database, sync, DocumentFileSyncFolder(context, uri))
+            val engine = SyncEngine(factory.database, sync, openFiles()!!)
             val now = System.currentTimeMillis()
             val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
             val format = { t: Long -> clock.format(t) }
@@ -82,6 +124,13 @@ class SyncManager(context: Context) {
                 Direction.UPLOAD -> up
                 Direction.DOWNLOAD -> down
                 Direction.BOTH -> "Upload: $up\nDownload: $down"
+            }
+            if (listChanges) {
+                val changes = engine.takeChanges(
+                    received = direction != Direction.UPLOAD,
+                    sent = direction != Direction.DOWNLOAD
+                ).describe()
+                if (changes.isNotEmpty()) summary += "\n\n$changes"
             }
         } catch (e: Exception) {
             Log.e(TAG, "Sync failed", e)
@@ -115,6 +164,11 @@ class SyncManager(context: Context) {
 
     companion object {
         const val PREF_FOLDER = "syncFolder"
+        const val PREF_SERVER_ADDRESS = "syncServerAddress"
+        const val PREF_SERVER_PASSWORD = "syncServerPassword"
+        private const val PREF_SYNC_WITH = "syncWith"
+        private const val SYNC_WITH_SERVER = "server"
+        private const val SOON_JOB_ID = 4272
         const val PREF_UP_STATUS = "syncUploadStatus"
         const val PREF_DOWN_STATUS = "syncDownloadStatus"
         const val PREF_RUNNING = "syncRunning"
@@ -130,12 +184,14 @@ class SyncManager(context: Context) {
 
         /**
          * Shares a local edit a few seconds from now. Another edit inside the delay restarts the
-         * wait, so a burst of taps is sent once.
+         * wait, so a burst of taps is sent once. A check-in from a widget or notification may not
+         * keep the app running that long, so a job is also left with the system.
          */
         @Synchronized
         fun requestSyncSoon(context: Context, delayMillis: Long = 5_000) {
             val manager = SyncManager(context)
             if (!manager.isEnabled) return
+            scheduleSoonJob(context.applicationContext, manager.serverAddress != null)
             pendingSoon?.cancel(false)
             pendingSoon = soonScheduler.schedule(
                 { executor.execute { manager.syncNow() } },
@@ -157,12 +213,23 @@ class SyncManager(context: Context) {
             val manager = SyncManager(context)
             executor.execute {
                 val summary = try {
-                    manager.runRound(direction)
+                    manager.runRound(direction, listChanges = true)
                 } catch (e: Throwable) {
                     "Sync failed: ${e.message ?: e.javaClass.simpleName}"
                 }
                 Handler(Looper.getMainLooper()).post { onDone(summary) }
             }
+        }
+
+        /** A single round that runs even if the app has been closed, once there is a network if one is needed. */
+        private fun scheduleSoonJob(context: Context, needsNetwork: Boolean) {
+            val network = if (needsNetwork) JobInfo.NETWORK_TYPE_ANY else JobInfo.NETWORK_TYPE_NONE
+            val job = JobInfo.Builder(SOON_JOB_ID, ComponentName(context, SyncJobService::class.java))
+                .setMinimumLatency(15_000L)
+                .setOverrideDeadline(if (needsNetwork) 24 * 60 * 60 * 1000L else 60_000L)
+                .setRequiredNetworkType(network)
+                .build()
+            context.getSystemService(JobScheduler::class.java).schedule(job)
         }
 
         /** Keeps the periodic background job in line with whether a folder is selected. */

@@ -41,7 +41,9 @@ object SyncSummary {
         if (report.peersSeen == 0) return "No other device's file in the folder yet: Drive has not delivered it"
         val modified = report.peerModified
         val file = if (modified == null) "Other device's file found" else "Other device's file from ${clock(modified)} (${age(now - modified)})"
-        val parts = mutableListOf(file, if (report.applied > 0) "got ${report.applied} changes" else "nothing new")
+        val count = report.received.size
+        val got = if (count > 0) "got $count ${if (count == 1) "change" else "changes"}" else "nothing new"
+        val parts = mutableListOf(file, got)
         if (report.unreadable > 0) parts.add("${report.unreadable} file(s) unreadable, probably still uploading")
         report.errors.forEach { parts.add("skipped $it") }
         return parts.joinToString(" · ")

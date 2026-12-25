@@ -14,6 +14,7 @@ import org.isoron.uhabits.core.database.EntryData
 import org.isoron.uhabits.core.database.EntryRepository
 import org.isoron.uhabits.core.database.HabitData
 import org.isoron.uhabits.core.database.HabitRepository
+import org.isoron.uhabits.core.sync.FileSyncFolder
 import org.isoron.uhabits.core.sync.SyncEngine
 import java.nio.file.Files
 import java.nio.file.Path
@@ -138,6 +139,23 @@ class DesktopSyncTest {
 
         FolderWatcher(b, shared.dir, debounceMillis = 100, intervalSeconds = 60).use {
             Thread.sleep(500)
+            a.syncOnce()
+            val deadline = System.currentTimeMillis() + 10_000
+            while (habitNames(dbB).isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(100)
+            assertEquals(listOf("Read"), habitNames(dbB))
+        }
+    }
+
+    @Test
+    fun testWithoutAFolderToWatchItPolls() {
+        val shared = FileSyncFolder(tmp.resolve("shared"))
+        val dbA = open("a/uhabits.db")
+        val dbB = open("b/uhabits.db")
+        val a = DesktopSync(dbA, shared)
+        HabitRepository(dbA, a.sync).insert(HabitData(name = "Read", uuid = "u1", freqNum = 1, freqDen = 1))
+
+        FolderWatcher(DesktopSync(dbB, shared), null, intervalSeconds = 1).use {
+            Thread.sleep(300)
             a.syncOnce()
             val deadline = System.currentTimeMillis() + 10_000
             while (habitNames(dbB).isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(100)

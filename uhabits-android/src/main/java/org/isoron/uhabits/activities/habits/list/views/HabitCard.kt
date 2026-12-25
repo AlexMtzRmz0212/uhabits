@@ -41,6 +41,7 @@ import org.isoron.platform.time.LocalDate
 import org.isoron.platform.time.getToday
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.views.RingView
+import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.ui.screens.habits.list.HabitCardState
 import org.isoron.uhabits.inject.ActivityContext
 import org.isoron.uhabits.utils.currentTheme
@@ -96,15 +97,29 @@ class HabitCardView(
         }
         checkmarkPanel.setState(CheckmarkPanelState(r.checkmarks, c, r.notes, newState.buttonCount))
         if (r.isTimeOfDay) {
+            val skipped = r.checkmarks.map { it == Entry.SKIP }
             numberPanel.setState(
                 NumberPanelState(
-                    r.minutes.map { if (it >= 0) 1.0 else -1.0 },
+                    r.minutes.mapIndexed { i, it ->
+                        when {
+                            it >= 0 -> 1.0
+                            // Drawn as the skip icon, like a skipped number.
+                            skipped.getOrElse(i) { false } -> Entry.SKIP / 1000.0
+                            else -> -1.0
+                        }
+                    },
                     r.completed,
                     c,
                     "",
                     r.notes,
                     newState.buttonCount,
-                    r.minutes.map { if (it >= 0) formatTime(context, it / 60, it % 60) else "--" }
+                    r.minutes.mapIndexed { i, it ->
+                        when {
+                            it >= 0 -> formatTime(context, it / 60, it % 60)
+                            skipped.getOrElse(i) { false } -> null
+                            else -> "--"
+                        }
+                    }
                 )
             )
         } else {

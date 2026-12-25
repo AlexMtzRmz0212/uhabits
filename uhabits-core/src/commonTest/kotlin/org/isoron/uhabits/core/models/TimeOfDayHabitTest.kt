@@ -50,6 +50,21 @@ class TimeOfDayHabitTest : BaseUnitTest() {
         assertTrue(habit.scores[today].value > 0.0)
     }
 
+    @Test
+    fun testSkippedDayStaysSkipped() {
+        val habit = modelFactory.buildHabit()
+        habit.type = HabitType.TIME_OF_DAY
+        habit.targetType = NumericalHabitType.AT_MOST
+        habit.targetValue = 23 * 60.0
+        val today = getToday()
+        habit.originalEntries.add(Entry(today.minus(1), TimeOfDay.encode(22 * 60)))
+        habit.originalEntries.add(Entry(today, Entry.SKIP))
+        habit.recompute()
+
+        assertEquals(Entry.SKIP, habit.computedEntries.get(today).value)
+        assertEquals(habit.scores[today.minus(1)].value, habit.scores[today].value)
+    }
+
     private fun isDoneWith(type: NumericalHabitType, target: Double, minutes: Int): Boolean {
         val habit = modelFactory.buildHabit()
         habit.type = HabitType.TIME_OF_DAY

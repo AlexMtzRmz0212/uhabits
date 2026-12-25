@@ -24,6 +24,8 @@ import org.isoron.uhabits.core.models.HabitPin
 import org.isoron.uhabits.core.models.HabitType
 import org.isoron.uhabits.core.models.NumericalHabitType
 import org.isoron.uhabits.core.models.PaletteColor
+import org.isoron.uhabits.core.sync.FileSyncFolder
+import org.isoron.uhabits.core.sync.HttpSyncFolder
 import org.isoron.uhabits.core.ui.screens.habits.show.views.HistoryCardPresenter
 import org.isoron.uhabits.core.ui.screens.habits.show.views.OverviewCardPresenter
 import org.isoron.uhabits.core.ui.screens.habits.show.views.ScoreCardPresenter
@@ -32,6 +34,7 @@ import org.isoron.uhabits.core.ui.views.HistoryChart
 import org.isoron.uhabits.core.models.TimeOfDay
 import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.models.sqlite.SQLiteHabitList
+import org.isoron.uhabits.core.sync.SyncFolder
 import org.isoron.uhabits.core.sync.SyncReport
 import org.isoron.uhabits.core.sync.SyncSummary
 import org.isoron.uhabits.core.ui.views.LightTheme
@@ -71,6 +74,7 @@ data class DetailData(
     val name: String,
     val category: String,
     val question: String,
+    val description: String,
     val type: HabitType,
     val color: Int,
     val targetText: String?,
@@ -185,6 +189,12 @@ class AppModel(val dbPath: Path) {
     var folder by mutableStateOf(settings.savedFolder())
         private set
 
+    /** Address of the server synced through, or null when a folder or nothing is used. */
+    var server by mutableStateOf(settings.savedServer()?.first)
+        private set
+
+    val syncConfigured: Boolean get() = folder != null || server != null
+
     var skippedSync by mutableStateOf(settings.skippedSync)
         private set
 
@@ -229,6 +239,30 @@ class AppModel(val dbPath: Path) {
     /** The habit whose detail screen is open, or null for the list. */
     var openHabitId by mutableStateOf<Long?>(null)
 
+    /** Whether the search box is showing in place of the title. */
+    var searching by mutableStateOf(false)
+        private set
+
+    /** Counts Ctrl+F presses, so the box takes the cursor again even when already open. */
+    var searchFocusRequests by mutableStateOf(0)
+        private set
+
+    fun openSearch() {
+        openHabitId = null
+        searching = true
+        searchFocusRequests++
+    }
+
+    fun closeSearch() {
+        searchQuery = ""
+        searching = false
+    }
+
+    /** The mouse's Back button: leaves the habit screen, or else closes the search. */
+    fun goBack() {
+        if (openHabitId != null) openHabitId = null else if (searching) closeSearch()
+    }
+
     init {
         synchronized(lock) {
             setToday(computeToday(MIDNIGHT_DELAY_HOURS, 0))
@@ -237,7 +271,8 @@ class AppModel(val dbPath: Path) {
             habitList.primaryOrder = primaryOrder
         }
         scheduler.scheduleAtFixedRate({ refreshToday() }, 1, 1, TimeUnit.MINUTES)
-        folder?.let { startSync(it) }
+        folder?.let { startFolderSync(it) }
+        settings.savedServer()?.let { (address, password) -> startServerSync(address, password) }
         if (Updater.currentBuild() != null) {
             updates.schedule({ checkForUpdate() }, 10, TimeUnit.SECONDS)
         }
@@ -311,8 +346,8 @@ class AppModel(val dbPath: Path) {
     fun today(): LocalDate = getToday()
 
     /**
-     * Same matching rule as the phone: name, question or description contains the query.
-     * Archived habits are hidden unless [showArchived]; habits that already have an entry today
+     * Same matching rule as the phone: name, question, description or category contains the query,
+     * and a search also finds hidden habits. Otherwise archived habits are hidden unless [showArchived]; habits that already have an entry today
      * (a check, a number or a skip) are hidden when [showEntered] is false.
      */
     fun rows(days: Int, query: String = "", showArchived: Boolean = false, showEntered: Boolean = true): List<HabitRow> {
@@ -359,8 +394,11 @@ class AppModel(val dbPath: Path) {
     private fun stateFor(habit: Habit, date: LocalDate): Cell {
         val entry = habit.computedEntries.get(date)
         if (habit.isTimeOfDay) {
-            val minutes = TimeOfDay.minutesOrNull(habit.originalEntries.get(date).value)
-            return if (minutes == null) {
+            val value = habit.originalEntries.get(date).value
+            val minutes = TimeOfDay.minutesOrNull(value)
+            return if (value == Entry.SKIP) {
+                Cell(date, CellKind.SKIP, "–")
+            } else if (minutes == null) {
                 Cell(date, CellKind.UNKNOWN, "?")
             } else {
                 Cell(date, CellKind.VALUE, formatTime(minutes))
@@ -430,6 +468,12 @@ class AppModel(val dbPath: Path) {
         CreateRepetitionCommand(habitList, habit, date, stored, note).run()
     }
 
+    /** Skips a day of a time-of-day habit, keeping its note unless a new one is given. */
+    fun skipTime(habitId: Long, date: LocalDate, notes: String? = null) = edit(habitId) { habit ->
+        val note = notes?.trim() ?: habit.originalEntries.get(date).notes
+        CreateRepetitionCommand(habitList, habit, date, Entry.SKIP, note).run()
+    }
+
     /**
      * Runs on a background thread, in order, so a click never freezes the window while a sync
      * round holds the lock or the habit's scores are recomputed.
@@ -468,6 +512,7 @@ class AppModel(val dbPath: Path) {
             name = habit.name,
             category = habit.category,
             question = habit.question,
+            description = habit.description,
             type = habit.type,
             color = rgb(c.red, c.green, c.blue),
             targetText = targetText(habit),
@@ -626,10 +671,23 @@ class AppModel(val dbPath: Path) {
     fun chooseFolder(path: Path) {
         settings.saveFolder(path)
         folder = path
+        server = null
         skippedSync = false
         settings.skippedSync = false
         stopSync()
-        startSync(path)
+        startFolderSync(path)
+    }
+
+    /** Switches to syncing through a server. Throws if the address is not acceptable. */
+    fun chooseServer(address: String, password: String) {
+        val checked = HttpSyncFolder.checkAddress(address)
+        settings.saveServer(checked, password)
+        server = checked
+        folder = null
+        skippedSync = false
+        settings.skippedSync = false
+        stopSync()
+        startServerSync(checked, password)
     }
 
     fun skipSync() {
@@ -637,16 +695,26 @@ class AppModel(val dbPath: Path) {
         skippedSync = true
     }
 
-    private fun startSync(path: Path) {
+    private fun startFolderSync(path: Path) = startSync {
+        val syncFolder = FileSyncFolder(path)
+        syncFolder to syncFolder.dir
+    }
+
+    private fun startServerSync(address: String, password: String) = startSync {
+        HttpSyncFolder(address, password, dbPath.resolveSibling("server-cache").toFile()) to null
+    }
+
+    /** [open] gives the sync files and, when they are on this computer, the directory to watch. */
+    private fun startSync(open: () -> Pair<SyncFolder, Path?>) {
         try {
-            val syncFolder = FileSyncFolder(path)
+            val (syncFolder, directory) = open()
             val d = DesktopSync(db, syncFolder, lock)
             desktop = d
             syncing = true
             syncStatus = "Syncing…"
             watcher = FolderWatcher(
                 d,
-                syncFolder.dir,
+                directory,
                 onReport = { handleReport(it) },
                 onError = { handleError(it) }
             )
@@ -694,7 +762,8 @@ class AppModel(val dbPath: Path) {
                     uploadStatus.takeIf { up }?.let { if (down) "Upload: $it" else it },
                     downloadStatus.takeIf { down }?.let { if (up) "Download: $it" else it }
                 )
-                syncResult = SyncResult(title, lines.joinToString("\n\n"))
+                val changes = d.takeChanges(received = down, sent = up).describe()
+                syncResult = SyncResult(title, (lines + changes).filter { it.isNotEmpty() }.joinToString("\n\n"))
             } catch (e: Exception) {
                 handleError(e)
                 syncResult = SyncResult(title, syncStatus)

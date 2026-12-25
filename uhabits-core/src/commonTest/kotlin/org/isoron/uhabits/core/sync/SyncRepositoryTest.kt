@@ -113,19 +113,6 @@ class SyncRepositoryTest {
     }
 
     @Test
-    fun testTouchPositionsStampsOnlyHabitsInRange() = fixtureTest {
-        newHabit("a", 0)
-        newHabit("b", 1)
-        newHabit("c", 2)
-        val before = sync.get("h:c")!!.hlc
-        now += 10
-        habits.touchPositions(0, 1)
-        assertTrue(sync.get("h:a")!!.hlc > before)
-        assertTrue(sync.get("h:b")!!.hlc > before)
-        assertEquals(before, sync.get("h:c")!!.hlc)
-    }
-
-    @Test
     fun testApplyRemoteKeepsLocalClockAhead() = fixtureTest {
         val remote = SyncClock("bbb", nowMillis = { 9_000_000 }).next()
         sync.applyRemote("h:u9", remote, deleted = false)

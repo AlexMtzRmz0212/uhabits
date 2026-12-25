@@ -1,6 +1,7 @@
 package org.isoron.uhabits.desktop
 
 import org.isoron.platform.io.Database
+import org.isoron.uhabits.core.sync.SyncChanges
 import org.isoron.uhabits.core.sync.SyncEngine
 import org.isoron.uhabits.core.sync.SyncFolder
 import org.isoron.uhabits.core.sync.SyncReport
@@ -27,6 +28,9 @@ class DesktopSync(db: Database, folder: SyncFolder, private val lock: Any = Any(
     /** Only sends this device's file. [force] rewrites it even if nothing changed, so Drive sees a fresh change. */
     fun uploadOnce(force: Boolean = true): SyncReport = synchronized(lock) { engine.upload(force) }
 
+    /** What syncing moved since this was last asked. */
+    fun takeChanges(received: Boolean, sent: Boolean): SyncChanges = synchronized(lock) { engine.takeChanges(received, sent) }
+
     /** Only reads the other devices' files. */
     fun downloadOnce(): SyncReport = synchronized(lock) { engine.download() }
 }
@@ -34,17 +38,18 @@ class DesktopSync(db: Database, folder: SyncFolder, private val lock: Any = Any(
 /**
  * Keeps syncing in the background: once right away, again whenever a peer's file appears or
  * changes in the folder (file-sync tools deliver files in bursts, so changes are batched), and at
- * least every [intervalSeconds] in case a change notification was missed.
+ * least every [intervalSeconds] in case a change notification was missed. With no [dir] (a server,
+ * which cannot be watched) it only does the latter.
  */
 class FolderWatcher(
     private val desktop: DesktopSync,
-    private val dir: Path,
+    private val dir: Path?,
     private val intervalSeconds: Long = 30,
     private val debounceMillis: Long = 1500,
     private val onReport: (SyncReport) -> Unit = {},
     private val onError: (Exception) -> Unit = {}
 ) : AutoCloseable {
-    private val watchService = dir.fileSystem.newWatchService()
+    private val watchService = dir?.fileSystem?.newWatchService()
 
     @Volatile
     private var running = true
@@ -60,7 +65,11 @@ class FolderWatcher(
     }
 
     private fun loop() {
-        dir.register(watchService, ENTRY_CREATE, ENTRY_MODIFY)
+        if (watchService == null) {
+            poll()
+            return
+        }
+        dir!!.register(watchService, ENTRY_CREATE, ENTRY_MODIFY)
         round()
         try {
             while (running) {
@@ -88,13 +97,24 @@ class FolderWatcher(
         }
     }
 
+    private fun poll() {
+        try {
+            while (running) {
+                round()
+                Thread.sleep(TimeUnit.SECONDS.toMillis(intervalSeconds))
+            }
+        } catch (e: InterruptedException) {
+            // closed on purpose
+        }
+    }
+
     private fun isRelevant(names: List<String>): Boolean =
         names.any { it.endsWith(SyncEngine.FILE_SUFFIX) && it != desktop.ownFileName }
 
     /** Stops watching and runs a last round so changes made just now are shared. */
     override fun close() {
         running = false
-        watchService.close()
+        watchService?.close()
         worker.interrupt()
         worker.join(5000)
         round()

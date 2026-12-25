@@ -111,11 +111,6 @@ class HabitRepository(private val db: Database, private val sync: SyncRepository
         deleteStmt.step()
     }
 
-    /** Stamps the habits in positions [from]..[to] as changed, after raw SQL shifted their positions. */
-    fun touchPositions(from: Int, to: Int) {
-        sync?.touchHabitsInPositions(from, to)
-    }
-
     fun execSQL(sql: String) = db.run(sql)
 
     fun execSQL(sql: String, bind: PreparedStatement.() -> Unit) = db.run(sql, bind)

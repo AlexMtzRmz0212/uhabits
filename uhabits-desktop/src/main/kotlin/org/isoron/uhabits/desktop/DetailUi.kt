@@ -102,9 +102,10 @@ internal fun DetailScreen(model: AppModel, habitId: Long) {
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            if (d.question.isNotEmpty() || d.category.isNotEmpty() || d.targetText != null) {
+            if (d.question.isNotEmpty() || d.description.isNotEmpty() || d.category.isNotEmpty() || d.targetText != null) {
                 Column {
                     if (d.question.isNotEmpty()) Text(d.question, fontSize = 16.sp)
+                    if (d.description.isNotEmpty()) Text(d.description, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp))
                     val line = listOfNotNull(d.category.ifEmpty { null }, d.targetText).joinToString(" · ")
                     if (line.isNotEmpty()) Text(line, color = Color.Gray, fontSize = 13.sp)
                 }
@@ -170,6 +171,10 @@ internal fun DetailScreen(model: AppModel, habitId: Long) {
                 onDismiss = dismiss,
                 onNote = {
                     model.setNote(d.id, date, it)
+                    dismiss()
+                },
+                onSkip = {
+                    model.skipTime(d.id, date, it)
                     dismiss()
                 },
                 onSave = { value, notes ->
