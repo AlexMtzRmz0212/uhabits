@@ -9,12 +9,14 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /**
- * The sync folder on disk: a `LoopSync` subfolder of [root], the same layout the phone uses.
+ * The sync folder on disk: a `LoopSync` subfolder of [root], the same layout the phone uses. A
+ * [root] that is itself called `LoopSync` is used as it is, rather than nesting a second one.
  * Files are gzip-compressed and written through a temporary name, so another device (or a
  * file-sync tool) never sees a half-written file.
  */
 class FileSyncFolder(root: Path) : SyncFolder {
-    val dir: Path = root.resolve(SUBFOLDER)
+    val dir: Path =
+        if (root.fileName?.toString().equals(SUBFOLDER, ignoreCase = true)) root else root.resolve(SUBFOLDER)
 
     init {
         Files.createDirectories(dir)
@@ -50,6 +52,13 @@ class FileSyncFolder(root: Path) : SyncFolder {
         } catch (e: AtomicMoveNotSupportedException) {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
         }
+    }
+
+    override fun rename(from: String, to: String): Boolean = try {
+        Files.move(dir.resolve(from), dir.resolve(to))
+        true
+    } catch (e: IOException) {
+        false
     }
 
     companion object {

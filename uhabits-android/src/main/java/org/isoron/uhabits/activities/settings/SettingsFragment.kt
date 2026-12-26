@@ -74,24 +74,15 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
                 updateRingtoneDescription()
                 return
             }
-            SYNC_FOLDER_REQUEST_CODE -> {
+            SYNC_FOLDER_REQUEST_CODE, HABITS_FOLDER_REQUEST_CODE -> {
                 val uri = data?.data ?: return
                 val flags =
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 requireContext().contentResolver.takePersistableUriPermission(uri, flags)
-                SyncManager(requireContext()).useFolder(uri)
-                SyncManager.updateSchedule(requireContext())
-                SyncManager.requestSync(requireContext(), minGapMillis = 0)
-                updateSyncSummaries()
-                return
-            }
-            PUBLIC_BACKUP_REQUEST_CODE -> {
-                val uri = data?.data ?: return
-                val flags =
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                requireContext().contentResolver.takePersistableUriPermission(uri, flags)
-                sharedPrefs?.edit()?.putString("publicBackupFolder", uri.toString())?.apply()
-                updatePublicBackupFolderSummary()
+                val manager = SyncManager(requireContext())
+                manager.chooseFolder(uri)
+                if (requestCode == SYNC_FOLDER_REQUEST_CODE) manager.useFolder()
+                startFolderSync()
                 return
             }
         }
@@ -157,14 +148,18 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
                 activity?.startActivitySafely(intent)
                 return true
             }
+            "habitsFolder" -> {
+                pickFolder(HABITS_FOLDER_REQUEST_CODE)
+                return true
+            }
             "syncFolder" -> {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                intent.addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                )
-                startActivityForResult(intent, SYNC_FOLDER_REQUEST_CODE)
+                val manager = SyncManager(requireContext())
+                if (manager.habitsFolder == null) {
+                    pickFolder(SYNC_FOLDER_REQUEST_CODE)
+                } else {
+                    manager.useFolder()
+                    startFolderSync()
+                }
                 return true
             }
             "syncServer" -> {
@@ -189,16 +184,6 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
                 }
                 return true
             }
-            "publicBackupFolder" -> {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                intent.addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                )
-                startActivityForResult(intent, PUBLIC_BACKUP_REQUEST_CODE)
-                return true
-            }
         }
         return super.onPreferenceTreeClick(preference)
     }
@@ -213,7 +198,6 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
             devCategory.isVisible = false
         }
         updateWeekdayPreference()
-        updatePublicBackupFolderSummary()
         updateSyncSummaries()
 
         findPreference("reminderSound").isVisible = false
@@ -282,15 +266,20 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
 
     private fun updateSyncSummaries() {
         val manager = SyncManager(requireContext())
-        val folderPref = findPreference("syncFolder")
-        val uri = manager.folderUri
         val server = manager.serverAddress
-        folderPref.summary = if (uri == null || server != null) {
-            getString(R.string.no_sync_folder_selected)
-        } else {
-            fullPathFor(uri) ?: uri.toString()
-        }
-        findPreference("syncServer")?.summary = server ?: getString(R.string.sync_server_unused)
+        val folder = manager.habitsFolder
+        findPreference("habitsFolder")?.summary = folder
+            ?.let { getString(R.string.habits_folder_summary, fullPathFor(it) ?: it.toString()) }
+            ?: getString(R.string.habits_folder_none)
+        findPreference("syncFolder")?.summary = getString(
+            when {
+                server == null && manager.folderUri != null -> R.string.sync_folder_in_use
+                folder == null -> R.string.sync_folder_pick
+                else -> R.string.sync_folder_unused
+            }
+        )
+        findPreference("syncServer")?.summary =
+            server?.let { getString(R.string.sync_in_use, it) } ?: getString(R.string.sync_server_unused)
         val running = sharedPrefs?.getBoolean(SyncManager.PREF_RUNNING, false) ?: false
         for (key in listOf("syncUpload", "syncDownload", "syncNow")) {
             findPreference(key)?.isEnabled = manager.isEnabled && !running
@@ -340,16 +329,20 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
         }
     }
 
-    private fun updatePublicBackupFolderSummary() {
-        val pref = findPreference("publicBackupFolder")
-        val uriString = sharedPrefs?.getString("publicBackupFolder", null)
-        if (uriString == null) {
-            pref.summary = getString(R.string.no_public_backup_folder_selected)
-            return
-        }
-        val uri = Uri.parse(uriString)
-        val path = fullPathFor(uri)
-        pref.summary = path ?: uriString
+    private fun pickFolder(requestCode: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        )
+        startActivityForResult(intent, requestCode)
+    }
+
+    private fun startFolderSync() {
+        SyncManager.updateSchedule(requireContext())
+        SyncManager.requestSync(requireContext(), minGapMillis = 0)
+        updateSyncSummaries()
     }
 
     private fun fullPathFor(uri: Uri): String? {
@@ -373,7 +366,7 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
 
     companion object {
         private const val RINGTONE_REQUEST_CODE = 1
-        private const val PUBLIC_BACKUP_REQUEST_CODE = 2
+        private const val HABITS_FOLDER_REQUEST_CODE = 2
         private const val SYNC_FOLDER_REQUEST_CODE = 3
         private val SYNC_STATUS_KEYS = setOf(SyncManager.PREF_RUNNING, SyncManager.PREF_UP_STATUS, SyncManager.PREF_DOWN_STATUS)
     }

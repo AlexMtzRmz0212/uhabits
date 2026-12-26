@@ -62,6 +62,7 @@ fun copyBackupToDownloadFolder() {
     assertTrue("Backup not found in download folder. Contents: [$dstListing]", dstListing.contains("Loop Habits Backup"))
 }
 
+/** Backups then go in a `Backups` folder inside it. */
 fun selectPublicBackupFolder() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val prefs = PreferenceManager.getDefaultSharedPreferences(context)
@@ -117,7 +118,7 @@ fun importBackupFromDownloadFolder() {
 }
 
 fun verifyBackupInDownloadFolder() {
-    val listing = device.executeShellCommand("ls $DOWNLOAD_FOLDER")
+    val listing = device.executeShellCommand("ls ${DOWNLOAD_FOLDER}Backups")
     assertTrue(listing.contains("Loop Habits Backup"))
 }
 

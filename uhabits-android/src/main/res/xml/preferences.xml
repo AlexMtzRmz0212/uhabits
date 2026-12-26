@@ -115,8 +115,20 @@
     </PreferenceCategory>
 
     <PreferenceCategory
+            android:key="habitsFolderCategory"
+            android:title="@string/habits_folder_category">
+
+        <Preference
+                android:key="habitsFolder"
+                android:title="@string/habits_folder"
+                android:summary="@string/habits_folder_none"
+                app:iconSpaceReserved="false" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
             android:key="databaseCategory"
-            android:title="@string/database">
+            android:title="@string/backup_and_data">
 
         <Preference
                 android:key="exportDB"
@@ -136,16 +148,16 @@
                 android:title="@string/import_data"
                 app:iconSpaceReserved="false" />
 
-        <Preference
-                android:key="publicBackupFolder"
-                android:title="@string/select_public_backup_folder"
-                android:summary="@string/no_public_backup_folder_selected"
-                app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+            android:key="syncCategory"
+            android:title="@string/sync_category">
 
         <Preference
                 android:key="syncFolder"
                 android:title="@string/sync_folder"
-                android:summary="@string/no_sync_folder_selected"
+                android:summary="@string/sync_folder_pick"
                 app:iconSpaceReserved="false" />
 
         <Preference

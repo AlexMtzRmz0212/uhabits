@@ -7,8 +7,10 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import androidx.preference.PreferenceManager
 import org.isoron.uhabits.HabitsApplication
@@ -18,6 +20,7 @@ import org.isoron.uhabits.core.sync.HttpSyncFolder
 import org.isoron.uhabits.core.sync.SyncEngine
 import org.isoron.uhabits.core.sync.SyncFolder
 import org.isoron.uhabits.core.sync.SyncSummary
+import org.isoron.uhabits.database.BackupFolder
 import org.isoron.uhabits.utils.DatabaseUtils
 import java.io.File
 import java.util.concurrent.Executors
@@ -58,13 +61,27 @@ class SyncManager(context: Context) {
             .apply()
     }
 
-    /** Syncs through the folder at [uri] from now on. */
-    fun useFolder(uri: Uri) {
+    /** The folder picked for backups and sync, or null. */
+    val habitsFolder: Uri? get() = BackupFolder.habitsFolder(prefs)
+
+    /** Picks the folder for backups, and for syncing unless a server is being synced with. */
+    fun chooseFolder(uri: Uri) {
         prefs.edit()
             .putString(PREF_FOLDER, uri.toString())
-            .remove(PREF_SYNC_WITH)
+            .remove(BackupFolder.PREF_OLD_BACKUP_FOLDER)
             .apply()
     }
+
+    /** Syncs through the picked folder from now on. */
+    fun useFolder() {
+        val uri = habitsFolder ?: return
+        chooseFolder(uri)
+        prefs.edit().remove(PREF_SYNC_WITH).apply()
+    }
+
+    /** The name the user gave the phone, for the name of its sync file. */
+    private fun deviceLabel(): String =
+        "Phone " + (Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL)
 
     private fun openFiles(): SyncFolder? {
         val address = serverAddress
@@ -102,7 +119,7 @@ class SyncManager(context: Context) {
                 sync.setState(FIRST_SYNC_BACKUP, "done")
             }
 
-            val engine = SyncEngine(factory.database, sync, openFiles()!!)
+            val engine = SyncEngine(factory.database, sync, openFiles()!!, deviceLabel())
             val now = System.currentTimeMillis()
             val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
             val format = { t: Long -> clock.format(t) }

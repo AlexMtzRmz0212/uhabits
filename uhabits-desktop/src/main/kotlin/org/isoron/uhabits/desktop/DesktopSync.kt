@@ -17,11 +17,16 @@ import kotlin.concurrent.thread
  * Runs sync rounds for one database and one folder, one at a time. Share [lock] with any other code
  * that uses the same database connection.
  */
-class DesktopSync(db: Database, folder: SyncFolder, private val lock: Any = Any()) {
+class DesktopSync(
+    db: Database,
+    folder: SyncFolder,
+    private val lock: Any = Any(),
+    label: String = System.getenv("COMPUTERNAME")?.let { "PC $it" } ?: "PC"
+) {
     val sync = SyncRepository(db)
-    private val engine = SyncEngine(db, sync, folder)
+    private val engine = SyncEngine(db, sync, folder, label)
 
-    val ownFileName: String get() = sync.deviceId + SyncEngine.FILE_SUFFIX
+    val ownFileName: String get() = engine.ownFileName
 
     fun syncOnce(): SyncReport = synchronized(lock) { engine.syncOnce() }
 
@@ -109,7 +114,7 @@ class FolderWatcher(
     }
 
     private fun isRelevant(names: List<String>): Boolean =
-        names.any { it.endsWith(SyncEngine.FILE_SUFFIX) && it != desktop.ownFileName }
+        names.any { it.endsWith(SyncEngine.FILE_SUFFIX) && it != desktop.ownFileName && !it.endsWith(desktop.sync.deviceId + SyncEngine.FILE_SUFFIX) }
 
     /** Stops watching and runs a last round so changes made just now are shared. */
     override fun close() {

@@ -13,7 +13,8 @@ import java.util.zip.GZIPOutputStream
 
 /**
  * The sync folder, stored in a `LoopSync` subfolder of the folder the user picked, so the sync
- * files never sit next to the `.db` backups. Files are gzip-compressed on disk.
+ * files never sit next to the `.db` backups. A picked folder that is itself called `LoopSync` is
+ * used as it is. Files are gzip-compressed on disk.
  */
 class DocumentFileSyncFolder(private val context: Context, treeUri: Uri) : SyncFolder {
     private val root: DocumentFile = (
@@ -25,7 +26,8 @@ class DocumentFileSyncFolder(private val context: Context, treeUri: Uri) : SyncF
         ) ?: throw IOException("Cannot open sync folder: $treeUri")
 
     private val dir: DocumentFile by lazy {
-        root.findFile(SUBFOLDER)?.takeIf { it.isDirectory }
+        root.takeIf { it.name.equals(SUBFOLDER, ignoreCase = true) }
+            ?: root.findFile(SUBFOLDER)?.takeIf { it.isDirectory }
             ?: root.createDirectory(SUBFOLDER)
             ?: throw IOException("Cannot create $SUBFOLDER in the sync folder")
     }
@@ -82,6 +84,8 @@ class DocumentFileSyncFolder(private val context: Context, treeUri: Uri) : SyncF
             ?: throw IOException("Cannot write $name")
         output.use { GZIPOutputStream(it).use { gz -> gz.write(text.toByteArray(Charsets.UTF_8)) } }
     }
+
+    override fun rename(from: String, to: String): Boolean = dir.findFile(from)?.renameTo(to) == true
 
     companion object {
         const val SUBFOLDER = "LoopSync"

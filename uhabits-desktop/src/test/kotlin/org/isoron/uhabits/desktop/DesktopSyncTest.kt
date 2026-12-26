@@ -102,6 +102,13 @@ class DesktopSyncTest {
     }
 
     @Test
+    fun testPickingTheSyncFolderItselfDoesNotNestAnother() {
+        val root = Files.createTempDirectory("habits")
+        val dir = FileSyncFolder(root).dir
+        assertEquals(dir, FileSyncFolder(dir).dir)
+    }
+
+    @Test
     fun testCorruptFileReadsAsNull() {
         val folder = FileSyncFolder(tmp.resolve("shared"))
         Files.write(folder.dir.resolve("bad.sync.gz"), byteArrayOf(1, 2, 3))

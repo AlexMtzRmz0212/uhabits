@@ -26,11 +26,9 @@ import android.os.Parcelable
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewAnimationUtils
-import androidx.core.animation.doOnEnd
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.doOnPreDraw
+import androidx.core.view.children
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.ItemTouchHelper.DOWN
 import androidx.recyclerview.widget.ItemTouchHelper.UP
@@ -41,7 +39,7 @@ import org.isoron.platform.time.LocalDate
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.views.BundleSavedState
 import org.isoron.uhabits.inject.ActivityContext
-import kotlin.math.hypot
+import kotlin.math.abs
 
 @Inject
 class HabitCardListViewFactory(
@@ -109,24 +107,23 @@ class HabitCardListView(
     }
 
     /**
-     * Shows the list as it now is with a circle growing from its middle, instead of the rows
-     * sliding in from the top. Call it right after changing what the list holds.
+     * Runs [change], which adds rows to the list, keeping the row that was in the middle of the
+     * screen where it was, so that the new rows push the others away from it, upwards and
+     * downwards.
      */
-    fun revealFromCenter() {
-        val animator = itemAnimator
-        itemAnimator = null
-        doOnPreDraw {
-            val reveal = ViewAnimationUtils.createCircularReveal(
-                this,
-                width / 2,
-                height / 2,
-                0f,
-                hypot(width / 2f, height / 2f)
-            )
-            reveal.duration = REVEAL_MILLIS
-            reveal.doOnEnd { itemAnimator = animator }
-            reveal.start()
+    fun keepMiddleRowInPlace(change: () -> Unit) {
+        val middle = children.minByOrNull { abs((it.top + it.bottom) / 2 - height / 2) }
+        val middleId = middle?.let { getChildViewHolder(it).itemId }
+        val manager = layoutManager as LinearLayoutManager
+        val offset = middle?.let {
+            val margin = (it.layoutParams as MarginLayoutParams).topMargin
+            manager.getDecoratedTop(it) - margin - paddingTop
         }
+
+        change()
+
+        val position = (0 until adapter.itemCount).firstOrNull { adapter.getItemId(it) == middleId }
+        if (position != null) manager.scrollToPositionWithOffset(position, offset!!)
     }
 
     fun createHabitCardView(): HabitCardView {
@@ -181,10 +178,6 @@ class HabitCardListView(
             putInt("dataOffset", dataOffset)
         }
         return BundleSavedState(superState, bundle)
-    }
-
-    private companion object {
-        const val REVEAL_MILLIS = 500L
     }
 
     interface Controller {

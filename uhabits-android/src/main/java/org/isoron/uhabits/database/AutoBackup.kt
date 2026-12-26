@@ -20,10 +20,8 @@
 package org.isoron.uhabits.database
 
 import android.content.Context
-import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
-import androidx.preference.PreferenceManager
 import org.isoron.platform.time.DateUtils
 import org.isoron.uhabits.AndroidDirFinder
 import org.isoron.uhabits.utils.DatabaseUtils
@@ -35,19 +33,10 @@ class AutoBackup(private val context: Context) {
 
     fun run(keep: Int = 5) {
         Log.i("AutoBackup", "Starting automatic backups...")
-        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        val uriString = prefs.getString("publicBackupFolder", null)
-        if (uriString != null) {
-            val uri = Uri.parse(uriString)
-            val dir = if (uri.scheme == "content") {
-                DocumentFile.fromTreeUri(context, uri)
-            } else {
-                DocumentFile.fromFile(File(uri.path!!))
-            }
-            if (dir != null) {
-                runInPublicDir(dir, keep)
-                return
-            }
+        val dir = BackupFolder.open(context)
+        if (dir != null) {
+            runInPublicDir(dir, keep)
+            return
         }
 
         val basedir = AndroidDirFinder(context).getFilesDir("Backups") ?: return

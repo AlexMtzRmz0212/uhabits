@@ -215,8 +215,11 @@ class ListHabitsMenu(
             }
 
             R.id.actionHideArchived -> {
-                behavior.onToggleShowArchived()
-                if (preferences.showArchived) rootView.value.listView.revealFromCenter()
+                if (preferences.showArchived) {
+                    behavior.onToggleShowArchived()
+                } else {
+                    rootView.value.listView.keepMiddleRowInPlace { behavior.onToggleShowArchived() }
+                }
                 activity.invalidateOptionsMenu()
                 return true
             }

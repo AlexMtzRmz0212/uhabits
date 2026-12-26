@@ -33,7 +33,7 @@ $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Cr
 
 Make a backup on the phone first (Settings > Export full backup).
 
-- **Phone:** Settings > My server, then the address and password.
+- **Phone:** Settings > Sync through my server, then the address and password.
 - **Desktop:** menu > My server…
 
 Switch every device, one after the other. The first one uploads everything it has, and the rest merge

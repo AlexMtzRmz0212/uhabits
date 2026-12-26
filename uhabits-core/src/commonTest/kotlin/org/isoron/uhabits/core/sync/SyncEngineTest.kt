@@ -22,6 +22,10 @@ class InMemoryFolder : SyncFolder {
     override fun write(name: String, text: String) {
         files[name] = text
     }
+    override fun rename(from: String, to: String): Boolean {
+        files[to] = files.remove(from) ?: return false
+        return true
+    }
 }
 
 class SyncEngineTest {
@@ -89,6 +93,22 @@ class SyncEngineTest {
         block(a, b, folder)
         a.db.close()
         b.db.close()
+    }
+
+    @Test
+    fun testOwnFileTakesTheDeviceName() = twoDevices { a, b, folder ->
+        a.addHabit("one")
+        a.engine.syncOnce()
+        val plain = a.sync.deviceId + SyncEngine.FILE_SUFFIX
+        assertEquals(listOf(plain), folder.listFiles())
+
+        val named = SyncEngine(a.db, a.sync, folder, "Phone POCO/X7: Pro")
+        named.syncOnce()
+        assertEquals(listOf("Phone POCOX7 Pro $plain"), folder.listFiles())
+        assertEquals(0, named.syncOnce().peersSeen)
+
+        b.engine.syncOnce()
+        assertEquals(a.state(), b.state())
     }
 
     /** Both devices sync twice, in the order a, b, a, b, so each sees the other's latest state. */

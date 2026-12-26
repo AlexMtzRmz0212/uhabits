@@ -139,6 +139,12 @@ private fun MenuLine(text: String, checked: Boolean? = null, trailing: String = 
     )
 }
 
+/** Small grey text in a toolbar menu. */
+@Composable
+private fun MenuNote(text: String) {
+    Text(text, color = Color.Gray, fontSize = 11.sp, modifier = Modifier.width(260.dp).padding(horizontal = 12.dp, vertical = 4.dp))
+}
+
 @Composable
 private fun SyncButton(model: AppModel) {
     var open by remember { mutableStateOf(false) }
@@ -152,6 +158,8 @@ private fun SyncButton(model: AppModel) {
             if (!model.syncConfigured) {
                 MenuLine("Set up sync…") { pick { chooseSyncFolder(model) } }
             } else {
+                MenuNote("Using ${model.server?.let { "my server: $it" } ?: "your Habits folder: ${model.folder}"}")
+                HorizontalDivider()
                 MenuLine("Upload", enabled = !model.syncing) { pick { model.uploadNow() } }
                 MenuLine("Download", enabled = !model.syncing) { pick { model.downloadNow() } }
                 MenuLine("Upload and download", enabled = !model.syncing) { pick { model.syncBothNow() } }
@@ -162,9 +170,7 @@ private fun SyncButton(model: AppModel) {
                 )
                 if (status.isNotEmpty()) {
                     HorizontalDivider()
-                    for (line in status) {
-                        Text(line, color = Color.Gray, fontSize = 11.sp, modifier = Modifier.width(260.dp).padding(horizontal = 12.dp, vertical = 4.dp))
-                    }
+                    for (line in status) MenuNote(line)
                 }
             }
         }
@@ -227,8 +233,10 @@ private fun OverflowButton(model: AppModel) {
                 open = false
                 action()
             }
-            MenuLine("Sync folder…", trailing = if (model.folder != null) "✓" else "") { pick { chooseSyncFolder(model) } }
+            MenuNote("Sync method (choose one)")
+            MenuLine("Habits folder…", trailing = if (model.folder != null) "✓" else "") { pick { chooseSyncFolder(model) } }
             MenuLine("My server…", trailing = if (model.server != null) "✓" else "") { pick { serverForm = true } }
+            HorizontalDivider()
             MenuLine("Check for updates") { pick { model.checkForUpdateNow() } }
             MenuLine("About") { pick { about = true } }
         }
