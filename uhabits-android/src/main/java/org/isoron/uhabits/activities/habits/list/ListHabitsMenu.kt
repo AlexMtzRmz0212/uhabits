@@ -225,7 +225,11 @@ class ListHabitsMenu(
             }
 
             R.id.actionHideCompleted -> {
-                behavior.onToggleShowCompleted()
+                if (preferences.showCompleted) {
+                    behavior.onToggleShowCompleted()
+                } else {
+                    rootView.value.listView.keepMiddleRowInPlace { behavior.onToggleShowCompleted() }
+                }
                 activity.invalidateOptionsMenu()
                 return true
             }
