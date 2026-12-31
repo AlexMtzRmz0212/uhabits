@@ -405,7 +405,9 @@ class AppModel(val dbPath: Path) {
             }
         }
         if (habit.type == HabitType.NUMERICAL) {
-            return if (entry.value == Entry.UNKNOWN) {
+            return if (entry.value == Entry.SKIP) {
+                Cell(date, CellKind.SKIP, "–")
+            } else if (entry.value == Entry.UNKNOWN) {
                 Cell(date, CellKind.UNKNOWN, "?")
             } else {
                 Cell(date, CellKind.VALUE, formatNumber(entry.value / 1000.0))
@@ -427,7 +429,7 @@ class AppModel(val dbPath: Path) {
             TimeOfDay.minutesOrNull(habit.originalEntries.get(date).value)?.toDouble()
         } else {
             val v = habit.computedEntries.get(date).value
-            if (v == Entry.UNKNOWN) null else v / 1000.0
+            if (v == Entry.UNKNOWN || v == Entry.SKIP) null else v / 1000.0
         }
     }
 
@@ -468,8 +470,8 @@ class AppModel(val dbPath: Path) {
         CreateRepetitionCommand(habitList, habit, date, stored, note).run()
     }
 
-    /** Skips a day of a time-of-day habit, keeping its note unless a new one is given. */
-    fun skipTime(habitId: Long, date: LocalDate, notes: String? = null) = edit(habitId) { habit ->
+    /** Skips a day of a measurable or time-of-day habit, keeping its note unless a new one is given. */
+    fun skipDay(habitId: Long, date: LocalDate, notes: String? = null) = edit(habitId) { habit ->
         val note = notes?.trim() ?: habit.originalEntries.get(date).notes
         CreateRepetitionCommand(habitList, habit, date, Entry.SKIP, note).run()
     }

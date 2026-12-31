@@ -280,10 +280,10 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                                                 editing = if (row.type.isTimeOfDay) EditTarget.Time(row, cell.date)
                                                 else EditTarget.Number(row, cell.date)
                                             }
-                                        ) + listOfNotNull(
+                                        ) + listOf(
                                             CellMenuItem(FA_FORWARD, "Skip", tint, cell.kind == CellKind.SKIP) {
-                                                model.skipTime(row.id, cell.date)
-                                            }.takeIf { row.type.isTimeOfDay },
+                                                model.skipDay(row.id, cell.date)
+                                            },
                                             CellMenuItem(FA_TIMES, "Clear", CONTRAST_60, cell.kind == CellKind.UNKNOWN) {
                                                 if (row.type.isTimeOfDay) model.setTime(row.id, cell.date, null)
                                                 else model.setNumber(row.id, cell.date, null)
@@ -342,7 +342,7 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                 initialNote = note,
                 onDismiss = close,
                 onNote = { model.setNote(id, date, it); close() },
-                onSkip = { model.skipTime(id, date, it); close() },
+                onSkip = { model.skipDay(id, date, it); close() },
                 onSave = { value, notes ->
                     if (target is EditTarget.Time) model.setTime(id, date, value?.toInt(), notes)
                     else model.setNumber(id, date, value, notes)
@@ -640,6 +640,7 @@ internal fun ValueDialog(
         },
         dismissButton = {
             Row {
+                TextButton(onClick = { onSkip(notes) }) { Text("Skip") }
                 TextButton(onClick = { onSave(null, notes) }) { Text("Clear") }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }

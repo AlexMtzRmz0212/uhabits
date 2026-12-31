@@ -174,7 +174,7 @@ internal fun DetailScreen(model: AppModel, habitId: Long) {
                     dismiss()
                 },
                 onSkip = {
-                    model.skipTime(d.id, date, it)
+                    model.skipDay(d.id, date, it)
                     dismiss()
                 },
                 onSave = { value, notes ->
