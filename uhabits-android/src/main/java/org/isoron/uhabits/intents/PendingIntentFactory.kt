@@ -123,6 +123,18 @@ class PendingIntentFactory(
             FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT
         )
 
+    fun chainReady(habit: Habit, date: LocalDate): PendingIntent =
+        getBroadcast(
+            context,
+            (habit.id!! % Integer.MAX_VALUE).toInt() + 1,
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ReminderReceiver.ACTION_CHAIN_READY
+                data = Uri.parse(habit.uriString)
+                putExtra("timestamp", date.unixTime)
+            },
+            FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT
+        )
+
     fun snoozeNotification(habit: Habit): PendingIntent =
         getBroadcast(
             context,

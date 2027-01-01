@@ -94,9 +94,15 @@ class HabitsApplication : Application() {
             override fun onCommandFinished(command: Command) = SyncManager.requestSyncSoon(context)
         })
 
+        val chainWaitNotifier = component.chainWaitNotifier
+        component.commandRunner.addListener(object : CommandRunner.Listener {
+            override fun onCommandFinished(command: Command) = chainWaitNotifier.scheduleAll()
+        })
+
         val taskRunner = component.taskRunner
         taskRunner.execute {
             reminderScheduler.scheduleAll()
+            chainWaitNotifier.scheduleAll()
             widgetUpdater.updateWidgets()
         }
     }

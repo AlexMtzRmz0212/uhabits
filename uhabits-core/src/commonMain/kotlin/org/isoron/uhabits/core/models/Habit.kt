@@ -26,6 +26,11 @@ import kotlin.uuid.Uuid
 @OptIn(ExperimentalUuidApi::class)
 data class Habit(
     var category: String = "",
+    /** The uuid of the [Chain] this habit is a step of, or empty. */
+    var chain: String = "",
+    var chainPosition: Int = 0,
+    /** Minutes to wait after the step before this one. */
+    var chainWait: Int = 0,
     var color: PaletteColor = PaletteColor(8),
     var description: String = "",
     var frequency: Frequency = Frequency.DAILY,
@@ -161,6 +166,9 @@ data class Habit(
 
     fun copyFrom(other: Habit) {
         this.category = other.category
+        this.chain = other.chain
+        this.chainPosition = other.chainPosition
+        this.chainWait = other.chainWait
         this.color = other.color
         this.description = other.description
         this.frequency = other.frequency
@@ -183,6 +191,9 @@ data class Habit(
         if (other !is Habit) return false
 
         if (category != other.category) return false
+        if (chain != other.chain) return false
+        if (chainPosition != other.chainPosition) return false
+        if (chainWait != other.chainWait) return false
         if (color != other.color) return false
         if (description != other.description) return false
         if (frequency != other.frequency) return false
@@ -204,6 +215,9 @@ data class Habit(
 
     override fun hashCode(): Int {
         var result = category.hashCode()
+        result = 31 * result + chain.hashCode()
+        result = 31 * result + chainPosition
+        result = 31 * result + chainWait
         result = 31 * result + color.hashCode()
         result = 31 * result + description.hashCode()
         result = 31 * result + frequency.hashCode()

@@ -45,6 +45,14 @@
                 android:value="org.isoron.uhabits.activities.habits.list.ListHabitsActivity" />
         </activity>
 
+        <activity
+            android:name=".activities.habits.chains.EditChainActivity"
+            android:exported="false">
+            <meta-data
+                android:name="android.support.PARENT_ACTIVITY"
+                android:value="org.isoron.uhabits.activities.habits.list.ListHabitsActivity" />
+        </activity>
+
         <meta-data
             android:name="com.google.android.backup.api_key"
             android:value="AEdPqrEAAAAI6aeWncbnMNo8E5GWeZ44dlc5cQ7tCROwFhOtiw" />

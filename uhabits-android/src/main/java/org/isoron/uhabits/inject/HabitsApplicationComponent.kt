@@ -49,6 +49,7 @@ import org.isoron.uhabits.intents.PendingIntentFactory
 import org.isoron.uhabits.io.AndroidLogging
 import org.isoron.uhabits.notifications.AndroidNotificationTray
 import org.isoron.uhabits.preferences.SharedPreferencesStorage
+import org.isoron.uhabits.receivers.ChainWaitNotifier
 import org.isoron.uhabits.receivers.ReminderController
 import org.isoron.uhabits.utils.DatabaseUtils
 import org.isoron.uhabits.widgets.WidgetUpdater
@@ -61,6 +62,7 @@ abstract class HabitsApplicationComponent(
     val appContext: Context,
     @get:Provides val dbFile: File
 ) {
+    abstract val chainWaitNotifier: ChainWaitNotifier
     abstract val commandRunner: CommandRunner
 
     @get:AppContext

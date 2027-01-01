@@ -11,19 +11,20 @@ data class EntryData(
     var habitId: Long? = null,
     var timestamp: Long = 0,
     var value: Int = 0,
-    var notes: String = ""
+    var notes: String = "",
+    var doneAt: Int? = null
 )
 
 class EntryRepository(private val db: Database, private val sync: SyncRepository? = null) {
     private val findAllByHabitStmt by lazy {
         db.prepareStatement(
-            "SELECT id, habit, timestamp, value, notes FROM Repetitions WHERE habit = ? ORDER BY timestamp DESC"
+            "SELECT id, habit, timestamp, value, notes, done_at FROM Repetitions WHERE habit = ? ORDER BY timestamp DESC"
         )
     }
 
     private val insertStmt by lazy {
         db.prepareStatement(
-            "INSERT INTO Repetitions(habit, timestamp, value, notes) VALUES (?, ?, ?, ?)"
+            "INSERT INTO Repetitions(habit, timestamp, value, notes, done_at) VALUES (?, ?, ?, ?, ?)"
         )
     }
 
@@ -46,7 +47,8 @@ class EntryRepository(private val db: Database, private val sync: SyncRepository
                     habitId = findAllByHabitStmt.getLong(1),
                     timestamp = findAllByHabitStmt.getLong(2),
                     value = findAllByHabitStmt.getInt(3),
-                    notes = findAllByHabitStmt.getTextOrNull(4) ?: ""
+                    notes = findAllByHabitStmt.getTextOrNull(4) ?: "",
+                    doneAt = findAllByHabitStmt.getIntOrNull(5)
                 )
             )
         }
@@ -59,6 +61,7 @@ class EntryRepository(private val db: Database, private val sync: SyncRepository
         insertStmt.bindLong(2, data.timestamp)
         insertStmt.bindInt(3, data.value)
         insertStmt.bindText(4, data.notes)
+        if (data.doneAt != null) insertStmt.bindInt(5, data.doneAt!!) else insertStmt.bindNull(5)
         insertStmt.step()
         val id = db.queryLong("SELECT last_insert_rowid()")
         sync?.touchEntry(data.habitId!!, data.timestamp)

@@ -19,17 +19,26 @@
 
 package org.isoron.uhabits.activities.habits.list
 
+import android.app.TimePickerDialog
 import android.content.Context
+import android.text.format.DateFormat
 import android.view.Menu
 import android.view.MenuItem
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.view.ActionMode
 import me.tatarka.inject.annotations.Inject
+import org.isoron.platform.time.getCurrentMinutesOfDay
 import org.isoron.platform.time.getToday
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.habits.list.views.HabitCardListAdapter
 import org.isoron.uhabits.activities.habits.list.views.HabitCardListController
 import org.isoron.uhabits.core.commands.CommandRunner
+import org.isoron.uhabits.core.commands.CreateRepetitionCommand
+import org.isoron.uhabits.core.models.Habit
+import org.isoron.uhabits.core.models.HabitList
+import org.isoron.uhabits.core.models.StepState
+import org.isoron.uhabits.core.models.doneTime
+import org.isoron.uhabits.core.models.stepState
 import org.isoron.uhabits.core.preferences.Preferences
 import org.isoron.uhabits.core.ui.NotificationTray
 import org.isoron.uhabits.core.ui.screens.habits.list.ListHabitsSelectionMenuBehavior
@@ -45,7 +54,8 @@ class ListHabitsSelectionMenu(
     private val prefs: Preferences,
     private val behavior: ListHabitsSelectionMenuBehavior,
     private val listController: Lazy<HabitCardListController>,
-    private val notificationTray: NotificationTray
+    private val notificationTray: NotificationTray,
+    private val habitList: HabitList
 ) : ActionMode.Callback {
 
     val activity = (context as AppCompatActivity)
@@ -82,9 +92,36 @@ class ListHabitsSelectionMenu(
         itemArchive.isVisible = behavior.canArchive()
         itemUnarchive.isVisible = behavior.canUnarchive()
         itemNotify.isVisible = prefs.isDeveloper
+        menu.findItem(R.id.action_done_time).isVisible = stepDoneToday() != null
         activeActionMode?.title = listAdapter.selected.size.toString()
         return true
     }
+
+    /** The selected habit, if its time can be corrected: a single chain step done today. */
+    private fun stepDoneToday(): Habit? {
+        val habit = listAdapter.getSelected().singleOrNull() ?: return null
+        if (habit.chain.isEmpty() || habit.isTimeOfDay) return null
+        return habit.takeIf { it.stepState(getToday()) == StepState.DONE }
+    }
+
+    private fun pickDoneTime(habit: Habit) {
+        val today = getToday()
+        val entry = habit.originalEntries.get(today)
+        val initial = habit.doneTime(today) ?: getCurrentMinutesOfDay()
+        TimePickerDialog(
+            activity,
+            { _, hour, minute ->
+                commandRunner.run(
+                    CreateRepetitionCommand(habitList, habit, today, entry.value, entry.notes, hour * 60 + minute)
+                )
+                listController.value.onSelectionFinished()
+            },
+            initial / 60,
+            initial % 60,
+            DateFormat.is24HourFormat(activity)
+        ).show()
+    }
+
     override fun onDestroyActionMode(mode: ActionMode?) {
         listController.value.onSelectionFinished()
     }
@@ -118,6 +155,11 @@ class ListHabitsSelectionMenu(
 
             R.id.action_color -> {
                 behavior.onChangeColor()
+                return true
+            }
+
+            R.id.action_done_time -> {
+                stepDoneToday()?.let { pickDoneTime(it) }
                 return true
             }
 

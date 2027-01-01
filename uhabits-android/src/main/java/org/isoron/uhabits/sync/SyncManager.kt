@@ -169,6 +169,7 @@ class SyncManager(context: Context) {
             val component = HabitsApplication.component
             component.widgetUpdater.updateWidgets()
             component.reminderScheduler.scheduleAll()
+            component.chainWaitNotifier.scheduleAll()
         }
     }
 

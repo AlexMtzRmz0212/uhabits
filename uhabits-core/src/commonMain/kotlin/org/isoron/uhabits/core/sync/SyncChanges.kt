@@ -2,6 +2,7 @@ package org.isoron.uhabits.core.sync
 
 import org.isoron.platform.time.LocalDate
 import org.isoron.uhabits.core.database.HabitData
+import org.isoron.uhabits.core.models.Chain
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.HabitType
 import org.isoron.uhabits.core.models.TimeOfDay
@@ -32,6 +33,15 @@ internal object SyncDiff {
     private const val MILLIS_PER_DAY = SyncRepository.MILLIS_PER_DAY
     private const val EPOCH_DAY_2000 = 10957
     private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    /** [old] is null for a chain that was not there before. */
+    fun chain(old: Chain?, new: Chain): List<SyncChange> = when (old) {
+        null -> listOf(SyncChange("new:${new.uuid}", "New chain: ${new.name}"))
+        new -> emptyList()
+        else -> listOf(SyncChange("edit:${new.uuid}", "${new.name}: chain edited"))
+    }
+
+    fun deletedChain(chain: Chain) = SyncChange("gone:${chain.uuid}", "Deleted chain: ${chain.name}")
 
     /** [old] is null for a habit that was not there before. */
     fun habit(old: HabitData?, new: HabitData): List<SyncChange> {
@@ -91,6 +101,7 @@ internal object SyncDiff {
             val previous = old[record.key]
             if (!record.hlc.endsWith("-$deviceId") || previous?.hlc == record.hlc) continue
             when (record) {
+                is ChainRecord -> changes.addAll(chain((previous as? ChainRecord)?.data, record.data))
                 is HabitRecord -> changes.addAll(habit((previous as? HabitRecord)?.data, record.data))
                 is EntryRecord -> {
                     // The days of a habit that is new altogether are not listed one by one.
@@ -101,6 +112,7 @@ internal object SyncDiff {
                         ?.let { changes.add(it) }
                 }
                 is TombstoneRecord -> {
+                    if (previous is ChainRecord) changes.add(deletedChain(previous.data))
                     if (previous is HabitRecord) changes.add(deleted(previous.data))
                     if (previous is EntryRecord) {
                         // Days removed along with their habit are covered by the habit's line.

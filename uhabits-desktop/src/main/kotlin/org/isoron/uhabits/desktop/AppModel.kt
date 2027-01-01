@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.isoron.platform.time.LocalDate
 import org.isoron.platform.time.computeToday
+import org.isoron.platform.time.getCurrentMinutesOfDay
 import org.isoron.platform.time.getToday
 import org.isoron.platform.time.setToday
 import org.isoron.platform.time.DayOfWeek
@@ -13,8 +14,12 @@ import org.isoron.platform.time.getFirstWeekdayNumberAccordingToLocale
 import org.isoron.uhabits.core.commands.ArchiveHabitsCommand
 import org.isoron.uhabits.core.commands.CreateHabitCommand
 import org.isoron.uhabits.core.commands.CreateRepetitionCommand
+import org.isoron.uhabits.core.commands.DeleteChainCommand
 import org.isoron.uhabits.core.commands.DeleteHabitsCommand
 import org.isoron.uhabits.core.commands.EditHabitCommand
+import org.isoron.uhabits.core.commands.SaveChainCommand
+import org.isoron.uhabits.core.models.Chain
+import org.isoron.uhabits.core.models.ChainDay
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.Frequency
 import org.isoron.uhabits.core.models.Habit
@@ -24,6 +29,11 @@ import org.isoron.uhabits.core.models.HabitPin
 import org.isoron.uhabits.core.models.HabitType
 import org.isoron.uhabits.core.models.NumericalHabitType
 import org.isoron.uhabits.core.models.PaletteColor
+import org.isoron.uhabits.core.models.StepState
+import org.isoron.uhabits.core.models.chainStatus
+import org.isoron.uhabits.core.models.doneTime
+import org.isoron.uhabits.core.models.stepState
+import org.isoron.uhabits.core.models.steps
 import org.isoron.uhabits.core.sync.FileSyncFolder
 import org.isoron.uhabits.core.sync.HttpSyncFolder
 import org.isoron.uhabits.core.ui.screens.habits.show.views.HistoryCardPresenter
@@ -51,17 +61,55 @@ data class Cell(val date: LocalDate, val kind: CellKind, val text: String, val n
 /** What a sync started from the menu did, shown in a dialog. */
 data class SyncResult(val title: String, val text: String)
 
+/** One habit or one chain of the main list. */
+sealed interface MainRow {
+    val category: String
+}
+
 data class HabitRow(
     val id: Long,
     val name: String,
-    val category: String,
+    override val category: String,
     val type: HabitType,
     val color: Int,
     val score: Double,
     val unit: String,
     val cells: List<Cell>,
-    val archived: Boolean = false
+    val archived: Boolean = false,
+    val inChain: Boolean = false
+) : MainRow
+
+/**
+ * A step of a chain. [locked] marks, per day, whether it is not yet this step's turn: the step
+ * before it has not been passed, or the wait after it is not over. [readyAt] is when today's wait
+ * ends, while it lasts, and [doneAt] when the step was done today; both in minutes since midnight.
+ */
+data class StepRow(val row: HabitRow, val locked: List<Boolean>, val readyAt: Int? = null, val doneAt: Int? = null)
+
+data class ChainRow(
+    val uuid: String,
+    val name: String,
+    override val category: String,
+    val color: Int,
+    val oneStep: Boolean,
+    val steps: List<StepRow>,
+    /** The whole chain on each day, newest first. Null where no step had history yet. */
+    val days: List<ChainDay?>,
+    /** The first step still to do today, or null when there is none. */
+    val current: Int?
+) : MainRow
+
+/** The fields of the chain editor. */
+data class ChainData(
+    val name: String = "",
+    val oneStep: Boolean = true,
+    val stepIds: List<Long> = emptyList(),
+    /** Minutes to wait before a step, by habit id. */
+    val waits: Map<Long, Int> = emptyMap()
 )
+
+/** A habit as listed in the chain editor. */
+data class ChainCandidate(val id: Long, val name: String)
 
 data class StreakInfo(val start: LocalDate, val end: LocalDate, val length: Int)
 
@@ -130,6 +178,14 @@ class AppModel(val dbPath: Path) {
     /** Changes whenever the habit data may have changed, so the window knows to redraw. */
     var revision by mutableStateOf(0)
         private set
+
+    /** The one-step chains that are opened to show every step. Not saved. */
+    var openChains by mutableStateOf(emptySet<String>())
+        private set
+
+    fun toggleChain(uuid: String) {
+        openChains = if (uuid in openChains) openChains - uuid else openChains + uuid
+    }
 
     /** Text typed in the search box of the main list. */
     var searchQuery by mutableStateOf("")
@@ -336,9 +392,13 @@ class AppModel(val dbPath: Path) {
     private fun refreshToday() {
         val now = computeToday(MIDNIGHT_DELAY_HOURS, 0)
         synchronized(lock) {
-            if (now == getToday()) return
-            setToday(now)
-            habitList.reloadAndRecompute()
+            if (now != getToday()) {
+                setToday(now)
+                habitList.reloadAndRecompute()
+            } else if (habitList.none { it.chain.isNotEmpty() && it.chainWait > 0 }) {
+                return
+            }
+            // A wait may have ended since the list was drawn.
         }
         revision++
     }
@@ -369,19 +429,128 @@ class AppModel(val dbPath: Path) {
         val matcher = HabitMatcher(isArchivedAllowed = showArchived, isEnteredAllowed = showEntered, searchQuery = query)
         // Score and status change with every entry, so a sorted list has to be sorted again.
         if (habitList.primaryOrder != HabitList.Order.BY_POSITION) habitList.resort()
-        habitList.filter { matcher.matches(it) }.map { habit ->
-            val c = theme.color(habit.color)
-            HabitRow(
-                id = habit.id!!,
-                name = habit.name,
-                category = habit.effectiveCategory,
-                type = habit.type,
-                color = ((c.red * 255).roundToInt() shl 16) or ((c.green * 255).roundToInt() shl 8) or (c.blue * 255).roundToInt(),
-                score = habit.scores[today].value,
-                unit = habit.unit,
-                cells = (0 until days).map { cellFor(habit, today.minus(it)) },
-                archived = habit.isArchived
-            )
+        habitList.filter { matcher.matches(it) }.map { habitRow(it, theme, today, days) }
+    }
+
+    private fun habitRow(habit: Habit, theme: LightTheme, today: LocalDate, days: Int): HabitRow {
+        val c = theme.color(habit.color)
+        return HabitRow(
+            id = habit.id!!,
+            name = habit.name,
+            category = habit.effectiveCategory,
+            type = habit.type,
+            color = rgb(c.red, c.green, c.blue),
+            score = habit.scores[today].value,
+            unit = habit.unit,
+            cells = (0 until days).map { cellFor(habit, today.minus(it)) },
+            archived = habit.isArchived,
+            inChain = habit.chain.isNotEmpty()
+        )
+    }
+
+    /**
+     * Like [rows], with the steps of each chain gathered under it. A chain takes the place of the
+     * first of its habits in the list; chains without steps come last.
+     */
+    fun mainRows(days: Int, query: String = "", showArchived: Boolean = false, showEntered: Boolean = true): List<MainRow> {
+        awaitEdits()
+        synchronized(lock) {
+            val singles = rowsNow(days, query, showArchived, showEntered).associateBy { it.id }
+            val today = getToday()
+            val theme = LightTheme()
+            val chains = factory.chainRepository.findAll().associateBy { it.uuid }
+            val text = query.trim()
+            val matcher = HabitMatcher(searchQuery = query)
+
+            fun chainRow(chain: Chain, category: String): ChainRow? {
+                val steps = chain.steps(habitList)
+                val status = chainStatus(steps, today, getCurrentMinutesOfDay(), days)
+                val visible = when {
+                    text.isNotEmpty() -> chain.name.contains(text, ignoreCase = true) || steps.any { matcher.matches(it) }
+                    else -> showEntered || status.current != null || steps.isEmpty()
+                }
+                if (!visible) return null
+                val rows = steps.map { habitRow(it, theme, today, days) }
+                return ChainRow(
+                    uuid = chain.uuid,
+                    name = chain.name,
+                    category = category,
+                    color = rows.firstOrNull()?.color ?: 0x9E9E9E,
+                    oneStep = chain.oneStepAtATime,
+                    steps = rows.mapIndexed { i, row ->
+                        StepRow(
+                            row,
+                            locked = status.locked[i],
+                            readyAt = status.waiting[i],
+                            doneAt = steps[i].doneTime(today)
+                        )
+                    },
+                    days = status.days,
+                    current = status.current
+                )
+            }
+
+            val result = mutableListOf<MainRow>()
+            val listed = mutableSetOf<String>()
+            for (habit in habitList) {
+                val chain = chains[habit.chain]?.takeIf { !habit.isArchived }
+                if (chain == null) {
+                    singles[habit.id]?.let { result.add(it) }
+                } else if (listed.add(chain.uuid)) {
+                    chainRow(chain, habit.effectiveCategory)?.let { result.add(it) }
+                }
+            }
+            for (chain in chains.values) {
+                if (chain.uuid !in listed) chainRow(chain, "")?.let { result.add(it) }
+            }
+            return result
+        }
+    }
+
+    // --- chains -----------------------------------------------------------------------------------
+
+    fun chainFor(uuid: String): ChainData? = synchronized(lock) {
+        val chain = factory.chainRepository.find(uuid) ?: return null
+        val steps = chain.steps(habitList)
+        ChainData(chain.name, chain.oneStepAtATime, steps.map { it.id!! }, steps.associate { it.id!! to it.chainWait })
+    }
+
+    /** The habits that can be steps of the chain [uuid]: its own, and those in no chain. */
+    fun chainCandidates(uuid: String?): List<ChainCandidate> = synchronized(lock) {
+        val chains = factory.chainRepository.findAll().map { it.uuid }.toSet()
+        habitList.filter { !it.isArchived && (it.chain == uuid || it.chain !in chains) }
+            .map { ChainCandidate(it.id!!, it.name) }
+    }
+
+    /** Creates a chain (when [uuid] is null) or changes one. Returns an error message, or null. */
+    fun saveChain(uuid: String?, d: ChainData): String? {
+        val name = d.name.trim()
+        if (name.isEmpty()) return "Give the chain a name."
+        if (d.stepIds.isEmpty()) return "Add at least one habit."
+        awaitEdits()
+        try {
+            synchronized(lock) {
+                val base = if (uuid == null) Chain() else Chain(uuid = uuid)
+                val chain = base.copy(name = name, oneStepAtATime = d.oneStep)
+                val steps = d.stepIds.mapNotNull { habitList.getById(it) }
+                val waits = steps.map { d.waits[it.id] ?: 0 }
+                SaveChainCommand(factory.chainRepository, habitList, chain, steps, waits).run()
+            }
+        } catch (e: Exception) {
+            return "Could not save: ${e.message}"
+        }
+        revision++
+        syncSoon()
+        return null
+    }
+
+    fun deleteChain(uuid: String) {
+        try {
+            synchronized(lock) { DeleteChainCommand(factory.chainRepository, habitList, uuid).run() }
+            revision++
+            syncSoon()
+        } catch (e: Exception) {
+            error = "Could not save: ${e.message}"
         }
     }
 
@@ -468,6 +637,16 @@ class AppModel(val dbPath: Path) {
         val stored = if (minutes == null) Entry.UNKNOWN else TimeOfDay.encode(minutes)
         val note = notes?.trim() ?: habit.originalEntries.get(date).notes
         CreateRepetitionCommand(habitList, habit, date, stored, note).run()
+    }
+
+    /** When a chain step was done on a day, in minutes since midnight. */
+    fun doneTime(habitId: Long, date: LocalDate): Int? = synchronized(lock) {
+        habitList.getById(habitId)?.doneTime(date)
+    }
+
+    fun setDoneTime(habitId: Long, date: LocalDate, minutes: Int) = edit(habitId) { habit ->
+        val current = habit.originalEntries.get(date)
+        CreateRepetitionCommand(habitList, habit, date, current.value, current.notes, minutes).run()
     }
 
     /** Skips a day of a measurable or time-of-day habit, keeping its note unless a new one is given. */

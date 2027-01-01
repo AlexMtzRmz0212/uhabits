@@ -13,7 +13,8 @@ data class SyncMetaRecord(val key: String, val hlc: String, val deleted: Boolean
 /**
  * Access to the sync bookkeeping tables (`SyncMeta`, `SyncState`).
  *
- * Every habit is a key `h:<habitUuid>` and every entry a key `e:<habitUuid>:<epochDay>`. Each key
+ * Every habit is a key `h:<habitUuid>`, every entry a key `e:<habitUuid>:<epochDay>` and every
+ * chain a key `c:<chainUuid>`. Each key
  * carries the stamp of its last change and whether that change was a deletion. The habit and entry
  * repositories call [touchHabit], [touchEntry], [deleteHabit] and [deleteEntry] on every write.
  * Wrap remote changes in [suppressed] so they are not stamped again as local edits.
@@ -42,6 +43,18 @@ class SyncRepository(
     fun habitKey(uuid: String) = "h:$uuid"
 
     fun entryKey(uuid: String, timestamp: Long) = "e:$uuid:${timestamp / MILLIS_PER_DAY}"
+
+    fun chainKey(uuid: String) = "c:$uuid"
+
+    fun touchChain(uuid: String) {
+        if (isSuppressed) return
+        stamp(chainKey(uuid), deleted = false)
+    }
+
+    fun deleteChain(uuid: String) {
+        if (isSuppressed) return
+        stamp(chainKey(uuid), deleted = true)
+    }
 
     fun touchHabit(habitId: Long) {
         if (isSuppressed) return
@@ -80,11 +93,15 @@ class SyncRepository(
         db.querySingle("select id from Habits where uuid = ?", uuid) { it.getLong(0) }
 
     /**
-     * Stamps every habit and entry that has no live stamp yet, such as rows that existed before
+     * Stamps every chain, habit and entry that has no live stamp yet, such as rows that existed before
      * sync was enabled or that came in through a restored backup. Returns how many were stamped.
      */
     fun stampMissing(): Int {
         val keys = mutableListOf<String>()
+        db.query(
+            """select c.uuid from Chains c left join SyncMeta m on m.key = 'c:' || c.uuid
+               where m.key is null or m.deleted = 1"""
+        ) { keys.add(chainKey(it.getText(0))) }
         db.query(
             """select h.uuid from Habits h left join SyncMeta m on m.key = 'h:' || h.uuid
                where h.uuid is not null and (m.key is null or m.deleted = 1)"""

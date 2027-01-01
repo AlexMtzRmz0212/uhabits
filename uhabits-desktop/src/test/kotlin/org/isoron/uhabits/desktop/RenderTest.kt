@@ -120,6 +120,8 @@ class RenderTest {
                 when (it) {
                     is ListItem.Header -> "header:${it.title}"
                     is ListItem.Habit -> "habit:${it.row.name}"
+                    is ListItem.Chain -> "chain:${it.chain.name}"
+                    is ListItem.Step -> "step:${it.index}"
                 }
             }
         )
@@ -356,6 +358,88 @@ class RenderTest {
         scene.close()
         Files.write(Path.of("build", "screenshots").also { Files.createDirectories(it) }.resolve("time-dialog.png"), bytes)
         assertTrue(bytes.size > 1000)
+    }
+
+    @Test
+    fun testChainsGroupTheirStepsAndRender() {
+        val dbPath = tmp.resolve("uhabits.db")
+        seed(dbPath)
+        val m = AppModel(dbPath).also { model = it }
+        m.skipSync()
+        assertEquals(null, m.saveHabit(null, EditorData(name = "Toothbrush", colorIndex = 5)))
+        assertEquals(null, m.saveHabit(null, EditorData(name = "Vitamin", colorIndex = 5)))
+        fun id(name: String) = m.rows(7).first { it.name == name }.id
+        val teeth = id("Toothbrush")
+        val vitamin = id("Vitamin")
+
+        assertEquals("Give the chain a name.", m.saveChain(null, ChainData(stepIds = listOf(teeth))))
+        assertEquals(null, m.saveChain(null, ChainData("Morning routine", oneStep = true, stepIds = listOf(teeth, vitamin))))
+        fun chain() = m.mainRows(7).filterIsInstance<ChainRow>().single()
+        fun listed() = buildListItems(m.mainRows(7), m.openChains).map {
+            when (it) {
+                is ListItem.Header -> "header"
+                is ListItem.Habit -> it.row.name
+                is ListItem.Chain -> it.chain.name
+                is ListItem.Step -> "- " + it.chain.steps[it.index].row.name
+            }
+        }
+
+        // Closed, a one-step chain is a single line standing for its first step.
+        assertEquals(0, chain().current)
+        assertTrue("Morning routine" in listed() && "- Toothbrush" !in listed() && "Toothbrush" !in listed())
+        assertTrue(render(m, "chain-one-step", height = 520).size > 1000)
+
+        m.setState(teeth, m.today(), org.isoron.uhabits.core.models.Entry.YES_MANUAL)
+        assertEquals(1, chain().current)
+        m.skipDay(vitamin, m.today())
+        assertEquals(null, chain().current)
+        assertEquals(1, chain().days[0]!!.done)
+        assertEquals(1, chain().days[0]!!.total)
+        m.setState(teeth, m.today(), org.isoron.uhabits.core.models.Entry.UNKNOWN)
+        m.setState(vitamin, m.today(), org.isoron.uhabits.core.models.Entry.UNKNOWN)
+        assertTrue(chain().steps[1].locked[0])
+
+        m.toggleChain(chain().uuid)
+        assertEquals(listOf("Morning routine", "- Toothbrush", "- Vitamin"), listed().dropWhile { it != "Morning routine" }.take(3))
+        assertTrue(render(m, "chain-open", height = 520).size > 1000)
+
+        // Reorder and switch the mode.
+        val uuid = chain().uuid
+        assertEquals(null, m.saveChain(uuid, m.chainFor(uuid)!!.copy(oneStep = false, stepIds = listOf(vitamin, teeth))))
+        assertEquals(listOf("Vitamin", "Toothbrush"), chain().steps.map { it.row.name })
+
+        val scene = ImageComposeScene(width = 1000, height = 700, density = Density(1f)) {
+            androidx.compose.material3.MaterialTheme { ChainDialog(m, uuid, onClose = {}) }
+        }
+        val bytes = scene.render().encodeToData(EncodedImageFormat.PNG)!!.bytes
+        scene.close()
+        Files.write(Path.of("build", "screenshots").resolve("chain-editor.png"), bytes)
+
+        // A wait holds back the next step until its time.
+        assertEquals(null, m.saveChain(uuid, m.chainFor(uuid)!!.copy(waits = mapOf(teeth to 240))))
+        assertEquals(240, m.chainFor(uuid)!!.waits[teeth])
+        m.setState(vitamin, m.today(), org.isoron.uhabits.core.models.Entry.YES_MANUAL)
+        m.mainRows(7) // waits for the edit
+        val done = org.isoron.platform.time.getCurrentMinutesOfDay()
+        m.setDoneTime(vitamin, m.today(), done)
+        assertEquals(done, chain().steps[0].doneAt)
+        assertEquals(org.isoron.uhabits.core.models.dayMinutes(done) + 240, chain().steps[1].readyAt)
+        assertTrue(chain().steps[1].locked[0])
+        assertTrue(render(m, "chain-wait", height = 520).size > 1000)
+
+        val editor = ImageComposeScene(width = 1000, height = 700, density = Density(1f)) {
+            androidx.compose.material3.MaterialTheme { ChainDialog(m, uuid, onClose = {}) }
+        }
+        val picture = editor.render().encodeToData(EncodedImageFormat.PNG)!!.bytes
+        editor.close()
+        Files.write(Path.of("build", "screenshots").resolve("chain-editor-wait.png"), picture)
+
+        // Removing a step, then the chain, leaves the habits in the list.
+        assertEquals(null, m.saveChain(uuid, m.chainFor(uuid)!!.copy(stepIds = listOf(teeth))))
+        assertTrue("Vitamin" in listed())
+        m.deleteChain(uuid)
+        assertTrue(m.mainRows(7).none { it is ChainRow })
+        assertTrue("Toothbrush" in listed() && "Vitamin" in listed())
     }
 
     @Test

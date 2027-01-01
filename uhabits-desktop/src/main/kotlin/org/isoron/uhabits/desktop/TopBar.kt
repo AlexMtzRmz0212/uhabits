@@ -68,7 +68,7 @@ private fun chooseSyncFolder(model: AppModel) {
 
 /** The phone's toolbar: the title, then search, sync, add, filter and the overflow menu. */
 @Composable
-internal fun TopBar(model: AppModel, onNew: () -> Unit) {
+internal fun TopBar(model: AppModel, onNew: () -> Unit, onNewChain: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().background(BAR).height(56.dp).padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -89,7 +89,7 @@ internal fun TopBar(model: AppModel, onNew: () -> Unit) {
         SyncButton(model)
         BarButton(FA_PLUS, "Add habit", onClick = onNew)
         FilterButton(model)
-        OverflowButton(model)
+        OverflowButton(model, onNewChain)
     }
 }
 
@@ -222,7 +222,7 @@ private fun FilterButton(model: AppModel) {
 }
 
 @Composable
-private fun OverflowButton(model: AppModel) {
+private fun OverflowButton(model: AppModel, onNewChain: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
     var serverForm by remember { mutableStateOf(false) }
@@ -233,6 +233,8 @@ private fun OverflowButton(model: AppModel) {
                 open = false
                 action()
             }
+            MenuLine("New chain…") { pick(onNewChain) }
+            HorizontalDivider()
             MenuNote("Sync method (choose one)")
             MenuLine("Habits folder…", trailing = if (model.folder != null) "✓" else "") { pick { chooseSyncFolder(model) } }
             MenuLine("My server…", trailing = if (model.server != null) "✓" else "") { pick { serverForm = true } }

@@ -116,7 +116,7 @@ class ListHabitsActivity : AppCompatActivity(), Preferences.Listener {
         rootView.postInvalidate()
         midnightTimer.onResume()
 
-        if (appComponent.reminderScheduler.hasHabitsWithReminders()) {
+        if (appComponent.reminderScheduler.hasHabitsWithReminders() || appComponent.chainWaitNotifier.hasWaits()) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 scheduleReminders()
             } else {

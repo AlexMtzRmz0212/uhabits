@@ -103,6 +103,12 @@
         </item>
 
         <item
+            android:id="@+id/actionNewChain"
+            android:orderInCategory="40"
+            android:title="@string/new_chain"
+            app:showAsAction="never"/>
+
+        <item
             android:id="@+id/actionToggleNightMode"
             android:checkable="true"
             android:enabled="true"

@@ -94,9 +94,14 @@ class ReminderReceiver : BroadcastReceiver() {
                         )
                     }
                 }
+                ACTION_CHAIN_READY -> {
+                    if (habit == null) return
+                    appComponent.chainWaitNotifier.onReady(habit, LocalDate.fromUnixTime(timestamp))
+                }
                 Intent.ACTION_BOOT_COMPLETED -> {
                     Log.d("ReminderReceiver", "onBootCompleted")
                     reminderController.onBootCompleted()
+                    appComponent.chainWaitNotifier.scheduleAll()
                 }
             }
         } catch (e: RuntimeException) {
@@ -105,6 +110,7 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        const val ACTION_CHAIN_READY = "org.isoron.uhabits.ACTION_CHAIN_READY"
         const val ACTION_DISMISS_REMINDER = "org.isoron.uhabits.ACTION_DISMISS_REMINDER"
         const val ACTION_SHOW_REMINDER = "org.isoron.uhabits.ACTION_SHOW_REMINDER"
         const val ACTION_SNOOZE_REMINDER = "org.isoron.uhabits.ACTION_SNOOZE_REMINDER"

@@ -27,6 +27,8 @@ import org.isoron.uhabits.core.models.HabitList.Order
 import org.isoron.uhabits.core.models.HabitMatcher
 import org.isoron.uhabits.core.models.ModelObservable
 import org.isoron.uhabits.core.preferences.Preferences
+import org.isoron.uhabits.core.ui.screens.habits.list.ChainCardState
+import org.isoron.uhabits.core.ui.screens.habits.list.ChainStepState
 import org.isoron.uhabits.core.ui.screens.habits.list.HabitCardState
 import org.isoron.uhabits.core.ui.screens.habits.list.ListHabitsMenuBehavior
 import org.isoron.uhabits.core.ui.screens.habits.list.ListHabitsSelectionMenuBehavior
@@ -72,9 +74,13 @@ class HabitCardListAdapter(
     private val categoryIds = HashMap<String, Long>()
     private var nextCategoryId = CATEGORY_ID_BASE
 
+    /** Chains showing one step at a time which are unfolded at the moment. */
+    private val openChains = mutableSetOf<String>()
+
     companion object {
         const val VIEW_TYPE_HABIT = 0
         const val VIEW_TYPE_CATEGORY = 1
+        const val VIEW_TYPE_CHAIN = 2
         private const val CATEGORY_ID_BASE = 1L shl 62
     }
 
@@ -102,18 +108,19 @@ class HabitCardListAdapter(
         this.state = state
         items = state.items.toMutableList()
         val visibleIds = state.items.mapTo(mutableSetOf()) { it.id }
+        state.chains.forEach { chain -> visibleIds.addAll(chain.steps.map { it.habit.id }) }
         selected.retainAll(visibleIds)
-        rows = buildRows(items).toMutableList()
+        rows = buildRows(items, state.chains).toMutableList()
         notifyDataSetChanged()
         observable.notifyListeners()
     }
 
-    private fun buildRows(habits: List<HabitCardState>): List<Row> {
-        if (habits.isEmpty()) return emptyList()
+    private fun buildRows(habits: List<HabitCardState>, chains: List<ChainCardState>): List<Row> {
         val built = mutableListOf<Row>()
         var lastHeader: String? = null
-        habits.forEach { card ->
-            val cat = card.category
+        var nextChain = 0
+
+        fun addHeader(cat: String) {
             if (cat.isNotBlank() && cat != lastHeader) {
                 built.add(Row.Category(categoryIdFor(cat), cat))
                 lastHeader = cat
@@ -123,10 +130,42 @@ class HabitCardListAdapter(
                 built.add(Row.Category(categoryIdFor(""), ""))
                 lastHeader = null
             }
+        }
+
+        fun addChainsBefore(index: Int) {
+            while (nextChain < chains.size && chains[nextChain].before <= index) {
+                val chain = chains[nextChain++]
+                val open = !chain.oneStep || chain.uuid in openChains
+                addHeader(chain.category)
+                built.add(Row.Chain(categoryIdFor("\u0000" + chain.uuid), chain, open))
+                if (!open) continue
+                chain.steps.forEachIndexed { i, step -> built.add(Row.Habit(step.habit, step, i + 1)) }
+            }
+        }
+
+        habits.forEachIndexed { index, card ->
+            addChainsBefore(index)
+            addHeader(card.category)
             built.add(Row.Habit(card))
         }
+        addChainsBefore(habits.size)
         return built
     }
+
+    fun toggleChain(uuid: String) {
+        if (!openChains.remove(uuid)) openChains.add(uuid)
+        val chains = state?.chains ?: return
+        rows = buildRows(items, chains).toMutableList()
+        notifyDataSetChanged()
+        observable.notifyListeners()
+    }
+
+    /** Steps of a chain are ordered on the chain's own screen, not by dragging. */
+    fun isStep(position: Int): Boolean = (rows.getOrNull(position) as? Row.Habit)?.step != null
+
+    /** Whether a step of a chain is waiting, so that the list has to be drawn again later. */
+    val isWaiting: Boolean
+        get() = state?.chains?.any { chain -> chain.steps.any { it.readyAt != null } } == true
 
     private fun categoryIdFor(category: String): Long {
         val existing = categoryIds[category]
@@ -141,6 +180,7 @@ class HabitCardListAdapter(
         return when (val row = rows.getOrNull(position)) {
             is Row.Habit -> row.card
             is Row.Category -> null
+            is Row.Chain -> null
             null -> null
         }
     }
@@ -149,6 +189,7 @@ class HabitCardListAdapter(
         return when (val row = rows.getOrNull(position)) {
             is Row.Category -> row.title.ifBlank { null }
             is Row.Habit -> null
+            is Row.Chain -> null
             null -> null
         }
     }
@@ -169,6 +210,7 @@ class HabitCardListAdapter(
         return when (val row = rows[position]) {
             is Row.Habit -> row.card.id
             is Row.Category -> row.id
+            is Row.Chain -> row.id
         }
     }
 
@@ -176,6 +218,7 @@ class HabitCardListAdapter(
         return when (rows[position]) {
             is Row.Habit -> VIEW_TYPE_HABIT
             is Row.Category -> VIEW_TYPE_CATEGORY
+            is Row.Chain -> VIEW_TYPE_CHAIN
         }
     }
 
@@ -201,9 +244,17 @@ class HabitCardListAdapter(
                 val isSelected = selected.contains(row.card.id)
                 listView!!.bindCardView(
                     holder as HabitCardViewHolder,
-                    HabitCardViewState(row.card, isSelected, st.checkmarkCount)
+                    HabitCardViewState(
+                        row.card,
+                        isSelected,
+                        st.checkmarkCount,
+                        step = row.number,
+                        note = row.step?.let { listView!!.stepNote(it) },
+                        locked = row.step?.locked.orEmpty()
+                    )
                 )
             }
+            is Row.Chain -> listView!!.bindChainView(holder as ChainCardViewHolder, row.chain, row.open)
             is Row.Category -> {
                 val categoryView = (holder as CategoryViewHolder).itemView as CategoryView
                 categoryView.setState(CategoryViewState(row.title))
@@ -213,13 +264,13 @@ class HabitCardListAdapter(
     }
 
     override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
-        if (holder is HabitCardViewHolder) {
+        if (holder.itemView is DataOffsetView) {
             listView!!.attachCardView(holder)
         }
     }
 
     override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
-        if (holder is HabitCardViewHolder) {
+        if (holder.itemView is DataOffsetView) {
             listView!!.detachCardView(holder)
         }
     }
@@ -230,6 +281,7 @@ class HabitCardListAdapter(
     ): RecyclerView.ViewHolder {
         return when (viewType) {
             VIEW_TYPE_CATEGORY -> CategoryViewHolder(CategoryView(parent.context))
+            VIEW_TYPE_CHAIN -> ChainCardViewHolder(listView!!.createChainCardView())
             else -> HabitCardViewHolder(listView!!.createHabitCardView())
         }
     }
@@ -249,7 +301,14 @@ class HabitCardListAdapter(
         val current = state ?: return
         val ids = selected.mapNotNull { it.id }.toSet()
         if (ids.isEmpty()) return
-        setState(current.copy(items = current.items.filter { it.id !in ids }))
+        val chains = current.chains.map { chain ->
+            chain.copy(
+                steps = chain.steps.filter { it.habit.id !in ids },
+                current = null,
+                before = chain.before - current.items.take(chain.before).count { it.id in ids }
+            )
+        }
+        setState(current.copy(items = current.items.filter { it.id !in ids }, chains = chains))
     }
 
     override fun setFilter(matcher: HabitMatcher) {
@@ -322,6 +381,8 @@ class HabitCardListAdapter(
         dragMoved = false
         if (id == null) return null
         if (!moved) return null
+        // Chains are not places to drop a habit next to.
+        val rows = rows.filter { it is Row.Category || it is Row.Habit && it.step == null }
         val habitCount = rows.count { it is Row.Habit }
         if (habitCount < 2) return null
         val k = rows.indexOfFirst { it is Row.Habit && it.card.id == id }
@@ -351,7 +412,8 @@ class HabitCardListAdapter(
 }
 
 sealed class Row {
-    data class Habit(val card: HabitCardState) : Row()
+    data class Habit(val card: HabitCardState, val step: ChainStepState? = null, val number: Int? = null) : Row()
+    data class Chain(val id: Long, val chain: ChainCardState, val open: Boolean) : Row()
     data class Category(val id: Long, val title: String) : Row()
 }
 

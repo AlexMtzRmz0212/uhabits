@@ -19,6 +19,8 @@
 package org.isoron.uhabits.core.commands
 
 import org.isoron.platform.time.LocalDate
+import org.isoron.platform.time.getCurrentMinutesOfDay
+import org.isoron.platform.time.getToday
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.models.HabitList
@@ -28,12 +30,29 @@ data class CreateRepetitionCommand(
     val habit: Habit,
     val date: LocalDate,
     val value: Int,
-    val notes: String
+    val notes: String,
+    /** Corrects the time a chain step was checked. Null leaves it to the command. */
+    val doneAt: Int? = null
 ) : Command {
     override fun run() {
         val entries = habit.originalEntries
-        entries.add(Entry(date, value, notes))
+        entries.add(Entry(date, value, notes, doneAt = doneAt ?: timeOfCheck()))
         habit.recompute()
         habitList.resort()
+    }
+
+    /**
+     * The time to keep with the entry, for the wait before the next step of a chain. A day filled
+     * in afterwards has no known time, and changing only the note keeps the one there was.
+     */
+    private fun timeOfCheck(): Int? {
+        // Time of day habits hold their time in the value.
+        if (habit.chain.isEmpty() || habit.isTimeOfDay) return null
+        if (value == Entry.UNKNOWN || value == Entry.SKIP) return null
+        if (!habit.isNumerical && value == Entry.NO) return null
+        val old = habit.originalEntries.get(date)
+        if (old.value == value) return old.doneAt
+        if (habit.isNumerical && old.value != Entry.UNKNOWN && habit.isCompletedOn(date)) return old.doneAt
+        return if (date == getToday()) getCurrentMinutesOfDay() else null
     }
 }

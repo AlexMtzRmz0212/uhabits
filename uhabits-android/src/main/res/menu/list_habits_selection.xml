@@ -52,6 +52,11 @@
         app:showAsAction="never"/>
 
     <item
+        android:id="@+id/action_done_time"
+        android:title="@string/chain_done_time"
+        app:showAsAction="never"/>
+
+    <item
         android:id="@+id/action_notify"
         android:title="@string/reminder"
         app:showAsAction="never"/>

@@ -42,6 +42,7 @@ import org.isoron.platform.time.getToday
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.views.RingView
 import org.isoron.uhabits.core.models.Entry
+import org.isoron.uhabits.core.preferences.Preferences
 import org.isoron.uhabits.core.ui.screens.habits.list.HabitCardState
 import org.isoron.uhabits.inject.ActivityContext
 import org.isoron.uhabits.utils.currentTheme
@@ -52,16 +53,28 @@ import org.isoron.uhabits.utils.sres
 data class HabitCardViewState(
     val record: HabitCardState,
     val selected: Boolean,
-    val buttonCount: Int
+    val buttonCount: Int,
+    /** The number of this step in its chain, if it is one. */
+    val step: Int? = null,
+    /** A short line under the name. */
+    val note: String? = null,
+    /** Per day, whether it is not yet the turn of this step. */
+    val locked: List<Boolean> = emptyList()
 )
+
+/** A row whose days follow the scrolling of the header. */
+interface DataOffsetView {
+    fun setDataOffset(offset: Int)
+}
 
 class HabitCardView(
     @ActivityContext context: Context,
     checkmarkPanelFactory: CheckmarkPanelViewFactory,
     numberPanelFactory: NumberPanelViewFactory,
     private val controller: HabitCardListView.Controller
-) : FrameLayout(context) {
+) : FrameLayout(context), DataOffsetView {
 
+    private var noteLabel: TextView
     var checkmarkPanel: CheckmarkPanelView
     private var numberPanel: NumberPanelView
     private var innerFrame: LinearLayout
@@ -78,9 +91,13 @@ class HabitCardView(
         val r = newState.record
         val c = getActiveColor(r)
         label.apply {
-            text = r.name
+            text = if (newState.step == null) r.name else "${newState.step}.  ${r.name}"
             setTextColor(c)
+            maxLines = if (newState.note == null) 2 else 1
+            alpha = if (newState.locked.firstOrNull() == true) 0.5f else 1f
         }
+        noteLabel.text = newState.note
+        noteLabel.visibility = if (newState.note == null) View.GONE else View.VISIBLE
         scoreRing.apply {
             setPercentage(r.score.toFloat())
             setPrecision(1.0f / 16)
@@ -135,12 +152,23 @@ class HabitCardView(
             )
         }
         setSelected(newState.selected)
+        fadeLockedDays()
     }
 
-    fun setDataOffset(offset: Int) {
+    override fun setDataOffset(offset: Int) {
         dataOffset = offset
         checkmarkPanel.setDataOffset(offset)
         numberPanel.setDataOffset(offset)
+        fadeLockedDays()
+    }
+
+    private fun fadeLockedDays() {
+        val locked = state?.locked.orEmpty()
+        listOf<List<View>>(checkmarkPanel.buttons, numberPanel.buttons).forEach { buttons ->
+            buttons.forEachIndexed { i, button ->
+                button.alpha = if (locked.getOrElse(i + dataOffset) { false }) 0.3f else 1f
+            }
+        }
     }
 
     private fun getActiveColor(record: HabitCardState): Int {
@@ -165,10 +193,16 @@ class HabitCardView(
         label = TextView(context).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
             if (SDK_INT >= Build.VERSION_CODES.Q) {
                 breakStrategy = BREAK_STRATEGY_BALANCED
             }
+        }
+
+        noteLabel = TextView(context).apply {
+            maxLines = 1
+            textSize = 11f
+            setTextColor(sres.getColor(R.attr.contrast60))
+            visibility = GONE
         }
 
         checkmarkPanel = checkmarkPanelFactory.create().apply {
@@ -213,7 +247,14 @@ class HabitCardView(
             elevation = dp(1f)
 
             addView(scoreRing)
-            addView(label)
+            addView(
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                    addView(label)
+                    addView(noteLabel)
+                }
+            )
             addView(checkmarkPanel)
             addView(numberPanel)
 
@@ -302,7 +343,17 @@ class HabitCardViewFactory(
     @ActivityContext val context: Context,
     private val checkmarkPanelFactory: CheckmarkPanelViewFactory,
     private val numberPanelFactory: NumberPanelViewFactory,
-    private val controller: Lazy<HabitCardListController>
+    private val controller: Lazy<HabitCardListController>,
+    private val preferences: Preferences,
+    private val checkmarkButtonFactory: CheckmarkButtonViewFactory,
+    private val numberButtonFactory: NumberButtonViewFactory
 ) {
     fun create() = HabitCardView(context, checkmarkPanelFactory, numberPanelFactory, controller.value)
+
+    fun createChain() = ChainCardView(context, preferences, checkmarkButtonFactory, numberButtonFactory).apply {
+        onToggle = { habitId, date, value, notes, x, y ->
+            controller.value.onToggle(habitId, date, value, notes, x, y)
+        }
+        onEdit = { habitId, date, x, y -> controller.value.onEdit(habitId, date, x, y) }
+    }
 }

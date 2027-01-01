@@ -23,6 +23,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.appcompat.app.AppCompatActivity
 import me.tatarka.inject.annotations.Inject
@@ -31,6 +33,7 @@ import nl.dionsegijn.konfetti.core.Position
 import nl.dionsegijn.konfetti.core.emitter.Emitter
 import org.isoron.platform.gui.toInt
 import org.isoron.platform.io.JavaUserFile
+import org.isoron.platform.time.getCurrentMinutesOfDay
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.dialogs.CategoryDialog
 import org.isoron.uhabits.activities.common.dialogs.CheckmarkDialog
@@ -49,7 +52,9 @@ import org.isoron.uhabits.core.commands.EditHabitCommand
 import org.isoron.uhabits.core.commands.UnarchiveHabitsCommand
 import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.models.HabitList
+import org.isoron.uhabits.core.models.ModelFactory
 import org.isoron.uhabits.core.models.PaletteColor
+import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.preferences.Preferences
 import org.isoron.uhabits.core.tasks.TaskRunner
 import org.isoron.uhabits.core.ui.ThemeSwitcher
@@ -111,7 +116,8 @@ class ListHabitsScreen(
     private val colorPickerFactory: ColorPickerDialogFactory,
     private val behavior: Lazy<ListHabitsBehavior>,
     private val preferences: Preferences,
-    private val rootView: Lazy<ListHabitsRootView>
+    private val rootView: Lazy<ListHabitsRootView>,
+    private val modelFactory: ModelFactory
 ) : CommandRunner.Listener,
     MidnightTimer.MidnightListener,
     ListHabitsBehavior.Screen,
@@ -120,14 +126,26 @@ class ListHabitsScreen(
 
     val activity = (context as AppCompatActivity)
 
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** Draws the list again once a minute while a chain step is waiting. */
+    private val waitTicker = object : Runnable {
+        override fun run() {
+            if (adapter.isWaiting) refresh()
+            handler.postDelayed(this, 60_000L)
+        }
+    }
+
     fun onAttached() {
         commandRunner.addListener(this)
         midnightTimer.addListener(this)
+        handler.postDelayed(waitTicker, 60_000L)
     }
 
     fun onDetached() {
         commandRunner.removeListener(this)
         midnightTimer.removeListener(this)
+        handler.removeCallbacks(waitTicker)
     }
 
     override fun refresh() {
@@ -138,7 +156,9 @@ class ListHabitsScreen(
                 primaryOrder = adapter.primaryOrder,
                 secondaryOrder = adapter.secondaryOrder,
                 checkmarkCount = MAX_CHECKMARK_COUNT,
-                theme = themeSwitcher.currentTheme!!
+                theme = themeSwitcher.currentTheme!!,
+                chains = (modelFactory as? SQLModelFactory)?.chainRepository?.findAll().orEmpty(),
+                now = getCurrentMinutesOfDay()
             )
         )
     }

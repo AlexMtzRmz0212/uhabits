@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/actionSaveChain"
+        android:title="@string/save"
+        app:showAsAction="always|withText" />
+
+    <group
+        android:id="@+id/chainModes"
+        android:checkableBehavior="single">
+        <item
+            android:id="@+id/actionShowAll"
+            android:title="@string/chain_show_all" />
+
+        <item
+            android:id="@+id/actionShowOne"
+            android:title="@string/chain_show_one" />
+    </group>
+
+    <item
+        android:id="@+id/actionDeleteChain"
+        android:title="@string/chain_delete" />
+</menu>

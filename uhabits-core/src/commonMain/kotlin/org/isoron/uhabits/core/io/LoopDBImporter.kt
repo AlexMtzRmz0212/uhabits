@@ -33,10 +33,12 @@ import org.isoron.uhabits.core.DATABASE_VERSION
 import org.isoron.uhabits.core.commands.CommandRunner
 import org.isoron.uhabits.core.commands.CreateHabitCommand
 import org.isoron.uhabits.core.commands.EditHabitCommand
+import org.isoron.uhabits.core.database.ChainRepository
 import org.isoron.uhabits.core.database.HabitData
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.ModelFactory
+import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.models.sqlite.SQLiteHabitList
 import org.isoron.uhabits.core.utils.isSQLite3File
 
@@ -81,6 +83,10 @@ class LoopDBImporter(
             fileOpener.openResourceFile("migrations/$filename").lines().joinToString("\n")
         }
 
+        (modelFactory as? SQLModelFactory)?.chainRepository?.let { target ->
+            ChainRepository(db).findAll().forEach { target.save(it) }
+        }
+
         val habitDataList = loadHabits(db)
         for (habitData in habitDataList) {
             var habit = habitList.getByUUID(habitData.uuid)
@@ -100,16 +106,17 @@ class LoopDBImporter(
             val entries = habit.originalEntries
 
             db.query(
-                "SELECT timestamp, value, notes FROM Repetitions WHERE habit = ? ORDER BY timestamp DESC",
+                "SELECT timestamp, value, notes, done_at FROM Repetitions WHERE habit = ? ORDER BY timestamp DESC",
                 habitData.id.toString()
             ) { stmt ->
                 val timestamp = stmt.getLongOrNull(0) ?: return@query
                 val value = stmt.getIntOrNull(1) ?: return@query
                 val notes = stmt.getTextOrNull(2) ?: ""
+                val doneAt = stmt.getIntOrNull(3)
                 val date = LocalDate.fromUnixTime(timestamp)
-                val (_, existingValue, existingNotes) = entries.get(date)
-                if (existingValue != value || existingNotes != notes) {
-                    entries.add(Entry(date, value, notes))
+                val old = entries.get(date)
+                if (old.value != value || old.notes != notes || old.doneAt != doneAt) {
+                    entries.add(Entry(date, value, notes, doneAt = doneAt))
                 }
             }
             habit.recompute()
@@ -123,7 +130,8 @@ class LoopDBImporter(
         db.query(
             "SELECT id, name, description, question, freq_num, freq_den, color, " +
                 "position, reminder_hour, reminder_min, reminder_days, highlight, " +
-                "archived, type, target_value, target_type, unit, uuid, category " +
+                "archived, type, target_value, target_type, unit, uuid, category, chain, chain_position, " +
+                "chain_wait " +
                 "FROM Habits ORDER BY position"
         ) { stmt ->
             result.add(
@@ -146,7 +154,10 @@ class LoopDBImporter(
                     targetType = stmt.getIntOrNull(15) ?: 0,
                     unit = stmt.getTextOrNull(16) ?: "",
                     uuid = stmt.getTextOrNull(17),
-                    category = stmt.getText(18)
+                    category = stmt.getText(18),
+                    chain = stmt.getText(19),
+                    chainPosition = stmt.getInt(20),
+                    chainWait = stmt.getInt(21)
                 )
             )
         }

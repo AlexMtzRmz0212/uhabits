@@ -33,6 +33,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
 import me.tatarka.inject.annotations.Inject
 import org.isoron.uhabits.R
+import org.isoron.uhabits.activities.habits.chains.EditChainActivity
 import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.preferences.Preferences
 import org.isoron.uhabits.core.ui.ThemeSwitcher
@@ -179,6 +180,11 @@ class ListHabitsMenu(
 
             R.id.actionCreateHabit -> {
                 behavior.onCreateHabit()
+                return true
+            }
+
+            R.id.actionNewChain -> {
+                activity.startActivity(EditChainActivity.intent(activity, null))
                 return true
             }
 

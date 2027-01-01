@@ -154,6 +154,7 @@ class SQLiteHabitList(private val modelFactory: ModelFactory) : HabitList() {
         list.removeAll()
         repository.execSQL("delete from habits")
         repository.execSQL("delete from repetitions")
+        repository.execSQL("delete from chains")
         observable.notifyListeners()
     }
 
@@ -258,7 +259,10 @@ class SQLiteHabitList(private val modelFactory: ModelFactory) : HabitList() {
                 targetType = habit.targetType.value,
                 unit = habit.unit,
                 uuid = habit.uuid,
-                category = habit.category
+                category = habit.category,
+                chain = habit.chain,
+                chainPosition = habit.chainPosition,
+                chainWait = habit.chainWait
             )
         }
 
@@ -277,6 +281,9 @@ class SQLiteHabitList(private val modelFactory: ModelFactory) : HabitList() {
             habit.position = data.position
             habit.uuid = data.uuid
             habit.category = data.category
+            habit.chain = data.chain
+            habit.chainPosition = data.chainPosition
+            habit.chainWait = data.chainWait
             habit.pin = HabitPin.fromInt(data.highlight)
             if (data.reminderHour != null && data.reminderMin != null) {
                 habit.reminder = Reminder(

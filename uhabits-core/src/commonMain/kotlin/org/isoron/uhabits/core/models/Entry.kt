@@ -24,7 +24,9 @@ data class Entry(
     val date: LocalDate,
     val value: Int,
     val notes: String = "",
-    val completed: Boolean = false
+    val completed: Boolean = false,
+    /** For a checked chain step, when it was checked, in minutes since midnight. */
+    val doneAt: Int? = null
 ) {
     val formattedValue: String
         get() = when (value) {

@@ -6,6 +6,7 @@ import org.isoron.platform.io.commit
 import org.isoron.platform.io.query
 import org.isoron.platform.io.run
 import org.isoron.uhabits.core.DATABASE_VERSION
+import org.isoron.uhabits.core.database.ChainRepository
 import org.isoron.uhabits.core.database.EntryData
 import org.isoron.uhabits.core.database.EntryRepository
 import org.isoron.uhabits.core.database.HabitRepository
@@ -24,6 +25,7 @@ data class MergeResult(val applied: Int, val ignored: Int, val changes: List<Syn
  * The caller must reload any cached habit list and recompute scores when [MergeResult.changed].
  */
 class SyncMerger(private val db: Database, private val sync: SyncRepository) {
+    private val chains = ChainRepository(db, sync)
     private val habits = HabitRepository(db, sync)
     private val entries = EntryRepository(db, sync)
 
@@ -44,9 +46,23 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
         var habitsChanged = false
         val changes = mutableListOf<SyncChange>()
         val habitsBefore = habits.findAll().associateBy { it.uuid }
+        val chainsBefore = chains.findAll().associateBy { it.uuid }
         val habitsNow by lazy { habits.findAll().associateBy { it.uuid } }
+        // An older app does not know about chains, so its habits must not take one out of its chain.
+        val records = if (header.schema >= CHAIN_SCHEMA) {
+            snapshot.records
+        } else {
+            snapshot.records.map { r ->
+                val local = (r as? HabitRecord)?.let { habitsBefore[it.data.uuid] }
+                if (r is HabitRecord && local != null) {
+                    r.copy(data = r.data.copy(chain = local.chain, chainPosition = local.chainPosition, chainWait = local.chainWait))
+                } else {
+                    r
+                }
+            }
+        }
         // Days of a habit that arrives or goes as a whole are not listed one by one.
-        val whole = snapshot.records.mapNotNull {
+        val whole = records.mapNotNull {
             when {
                 it is HabitRecord && it.data.uuid !in habitsBefore -> it.data.uuid
                 it is TombstoneRecord && it.key.startsWith("h:") -> it.key.removePrefix("h:")
@@ -65,11 +81,12 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
         try {
             sync.suppressed {
                 // Habits first so entries can find their habit, tombstones last so they win ties.
-                val ordered = snapshot.records.sortedBy {
+                val ordered = records.sortedBy {
                     when (it) {
-                        is HabitRecord -> 0
-                        is EntryRecord -> 1
-                        is TombstoneRecord -> 2
+                        is ChainRecord -> 0
+                        is HabitRecord -> 1
+                        is EntryRecord -> 2
+                        is TombstoneRecord -> 3
                     }
                 }
                 for (r in ordered) {
@@ -80,24 +97,26 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
                     }
                     // Looked at before applying, while the old values are still there.
                     when (r) {
-                        is HabitRecord -> {}
+                        is ChainRecord, is HabitRecord -> {}
                         is EntryRecord -> noteDay(r.habitUuid, r.timestamp, r.value, r.notes)
                         is TombstoneRecord -> {
                             val parts = r.key.split(":")
-                            if (parts[0] == "e") {
-                                noteDay(parts[1], parts[2].toLong() * SyncRepository.MILLIS_PER_DAY, Entry.UNKNOWN, "")
-                            } else {
-                                habitsBefore[parts[1]]?.let { changes.add(SyncDiff.deleted(it)) }
+                            when (parts[0]) {
+                                "e" -> noteDay(parts[1], parts[2].toLong() * SyncRepository.MILLIS_PER_DAY, Entry.UNKNOWN, "")
+                                "c" -> chainsBefore[parts[1]]?.let { changes.add(SyncDiff.deletedChain(it)) }
+                                else -> habitsBefore[parts[1]]?.let { changes.add(SyncDiff.deleted(it)) }
                             }
                         }
                     }
                     val done = when (r) {
+                        is ChainRecord -> applyChain(r)
                         is HabitRecord -> applyHabit(r).also { habitsChanged = habitsChanged || it }
                         is EntryRecord -> applyEntry(r)
                         is TombstoneRecord -> applyTombstone(r).also { habitsChanged = habitsChanged || r.key.startsWith("h:") }
                     }
                     if (done) applied++ else ignored++
                     if (done && r is HabitRecord) changes.addAll(SyncDiff.habit(habitsBefore[r.data.uuid], r.data))
+                    if (done && r is ChainRecord) changes.addAll(SyncDiff.chain(chainsBefore[r.data.uuid], r.data))
                 }
                 if (habitsChanged) normalizePositions()
             }
@@ -107,6 +126,12 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
             throw e
         }
         return MergeResult(applied, ignored, changes.distinctBy { it.key })
+    }
+
+    private fun applyChain(r: ChainRecord): Boolean {
+        chains.save(r.data)
+        sync.applyRemote(r.key, r.hlc, deleted = false)
+        return true
     }
 
     private fun applyHabit(r: HabitRecord): Boolean {
@@ -125,7 +150,7 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
         // The habit is missing here if it was deleted after this entry was written elsewhere.
         val habitId = sync.habitId(r.habitUuid) ?: return false
         deleteDay(habitId, r.timestamp / SyncRepository.MILLIS_PER_DAY)
-        entries.insert(EntryData(habitId = habitId, timestamp = r.timestamp, value = r.value, notes = r.notes))
+        entries.insert(EntryData(habitId = habitId, timestamp = r.timestamp, value = r.value, notes = r.notes, doneAt = r.doneAt))
         sync.applyRemote(r.key, r.hlc, deleted = false)
         return true
     }
@@ -133,6 +158,7 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
     private fun applyTombstone(r: TombstoneRecord): Boolean {
         val parts = r.key.split(":")
         when (parts[0]) {
+            "c" -> chains.delete(parts[1])
             "h" -> {
                 val habitId = sync.habitId(parts[1])
                 if (habitId != null) {
@@ -180,5 +206,10 @@ class SyncMerger(private val db: Database, private val sync: SyncRepository) {
         for ((index, row) in rows.withIndex()) {
             if (row.second != index) db.run("update Habits set position = $index where id = ${row.first}")
         }
+    }
+
+    private companion object {
+        /** The first database version with chains. */
+        const val CHAIN_SCHEMA = 28
     }
 }

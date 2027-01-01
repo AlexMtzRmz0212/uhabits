@@ -20,8 +20,10 @@ package org.isoron.uhabits.core.ui.screens.habits.list
 
 import org.isoron.platform.time.getToday
 import org.isoron.uhabits.core.BaseUnitTest
+import org.isoron.uhabits.core.models.Chain
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.Habit
+import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.HabitList.Order
 import org.isoron.uhabits.core.models.HabitMatcher
 import org.isoron.uhabits.core.models.PaletteColor
@@ -194,5 +196,31 @@ class ListHabitsPresenterTest : BaseUnitTest() {
         habit.recompute()
         habitList.add(habit)
         return habit
+    }
+
+    @Test
+    fun testChainStepsLeaveTheListAndTheChainTakesTheirPlace() {
+        val habits = (0 until 3).map { fixtures.createEmptyHabit().apply { name = "h$it" } }
+        habits.forEach { habitList.add(it) }
+        habits[1].chain = "c1"
+        habits[2].chain = "c1"
+        habits[2].chainPosition = 1
+
+        val state = ListHabitsPresenter.buildState(
+            allHabits = habitList,
+            filter = null,
+            primaryOrder = HabitList.Order.BY_POSITION,
+            secondaryOrder = HabitList.Order.BY_NAME_ASC,
+            checkmarkCount = 3,
+            theme = LightTheme(),
+            chains = listOf(Chain("c1", "Morning", oneStepAtATime = true))
+        )
+
+        assertEquals(listOf("h0"), state.items.map { it.name })
+        val chain = state.chains.single()
+        assertEquals(1, chain.before)
+        assertEquals(listOf("h1", "h2"), chain.steps.map { it.habit.name })
+        assertEquals(0, chain.current)
+        assertEquals(listOf(true, true, true), chain.steps[1].locked)
     }
 }

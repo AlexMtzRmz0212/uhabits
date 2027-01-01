@@ -90,6 +90,34 @@ class AndroidNotificationTray(
         active.add(notificationId)
     }
 
+    fun showChainReady(habit: Habit, chainName: String, date: LocalDate) {
+        createAndroidNotificationChannel(context)
+        val builder = Builder(context, REMINDERS_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(habit.name)
+            .setContentText(context.getString(R.string.chain_ready_notification, chainName))
+            .setContentIntent(pendingIntents.showHabit(habit))
+            .setSound(ringtoneManager.getURI())
+            .setAutoCancel(true)
+        if (!habit.isNumerical && !habit.isTimeOfDay) {
+            builder.addAction(
+                Action(R.drawable.ic_action_check, context.getString(R.string.yes), pendingIntents.addCheckmark(habit, date))
+            )
+        }
+        try {
+            NotificationManagerCompat.from(context).notify(chainNotificationId(habit), builder.build())
+        } catch (e: RuntimeException) {
+            Log.i("AndroidNotificationTray", "Failed to show chain notification", e)
+        }
+    }
+
+    fun removeChainReady(habit: Habit) {
+        NotificationManagerCompat.from(context).cancel(chainNotificationId(habit))
+    }
+
+    /** Kept apart from the ids of reminders, so that one does not replace the other. */
+    private fun chainNotificationId(habit: Habit) = -(habit.id!! % Integer.MAX_VALUE).toInt() - 1
+
     fun buildNotification(
         habit: Habit,
         reminderTime: Long,

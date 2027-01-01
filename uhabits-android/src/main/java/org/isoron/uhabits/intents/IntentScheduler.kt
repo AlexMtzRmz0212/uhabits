@@ -29,6 +29,8 @@ import android.os.Build
 import android.util.Log
 import me.tatarka.inject.annotations.Inject
 import org.isoron.platform.time.DateFormats
+import org.isoron.platform.time.LocalDate
+import org.isoron.platform.time.getToday
 import org.isoron.uhabits.core.AppScope
 import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.reminders.ReminderScheduler.SchedulerResult
@@ -73,6 +75,20 @@ class IntentScheduler(
         val intent = pendingIntents.showReminder(habit, reminderTime, timestamp)
         logReminderScheduled(habit, reminderTime)
         return schedule(reminderTime, intent, RTC_WAKEUP)
+    }
+
+    fun scheduleChainReady(time: Long, habit: Habit, date: LocalDate) {
+        val intent = pendingIntents.chainReady(habit, date)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !manager.canScheduleExactAlarms()) {
+            // Without the permission for exact alarms it may arrive a little late.
+            manager.setAndAllowWhileIdle(RTC_WAKEUP, time, intent)
+        } else {
+            manager.setExactAndAllowWhileIdle(RTC_WAKEUP, time, intent)
+        }
+    }
+
+    fun cancelChainReady(habit: Habit) {
+        manager.cancel(pendingIntents.chainReady(habit, getToday()))
     }
 
     override fun scheduleWidgetUpdate(updateTime: Long): SchedulerResult {

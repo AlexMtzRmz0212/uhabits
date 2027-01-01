@@ -38,6 +38,9 @@ import me.tatarka.inject.annotations.Inject
 import org.isoron.platform.time.LocalDate
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.views.BundleSavedState
+import org.isoron.uhabits.activities.habits.chains.EditChainActivity
+import org.isoron.uhabits.core.ui.screens.habits.list.ChainCardState
+import org.isoron.uhabits.core.ui.screens.habits.list.ChainStepState
 import org.isoron.uhabits.inject.ActivityContext
 import kotlin.math.abs
 
@@ -66,11 +69,11 @@ class HabitCardListView(
     fun setDataOffset(offset: Int) {
         dataOffset = offset
         attachedHolders
-            .map { it.itemView as HabitCardView }
+            .map { it.itemView as DataOffsetView }
             .forEach { it.setDataOffset(offset) }
     }
 
-    private val attachedHolders = mutableListOf<HabitCardViewHolder>()
+    private val attachedHolders = mutableListOf<ViewHolder>()
 
     private val touchHelper = ItemTouchHelper(TouchHelperCallback()).apply {
         attachToRecyclerView(this@HabitCardListView)
@@ -143,6 +146,27 @@ class HabitCardListView(
         return cardView
     }
 
+    fun createChainCardView(): ChainCardView {
+        return cardViewFactory.createChain()
+    }
+
+    fun bindChainView(holder: ChainCardViewHolder, chain: ChainCardState, open: Boolean) {
+        val view = holder.itemView as ChainCardView
+        view.setState(chain, open, checkmarkCount)
+        val edit = { context.startActivity(EditChainActivity.intent(context, chain.uuid)) }
+        view.innerFrame.setOnClickListener { if (chain.oneStep) adapter.toggleChain(chain.uuid) else edit() }
+        view.innerFrame.setOnLongClickListener {
+            edit()
+            true
+        }
+    }
+
+    fun stepNote(step: ChainStepState): String? {
+        step.readyAt?.let { return resources.getString(R.string.chain_ready_at, formatMinutes(context, it)) }
+        val doneAt = step.doneAt?.takeIf { !step.habit.isTimeOfDay } ?: return null
+        return resources.getString(R.string.chain_done_at, formatMinutes(context, doneAt))
+    }
+
     fun bindCategoryView(holder: CategoryViewHolder) {
         val categoryView = holder.itemView as CategoryView
         categoryView.setOnLongClickListener {
@@ -154,12 +178,12 @@ class HabitCardListView(
         }
     }
 
-    fun attachCardView(holder: HabitCardViewHolder) {
-        (holder.itemView as HabitCardView).setDataOffset(dataOffset)
+    fun attachCardView(holder: ViewHolder) {
+        (holder.itemView as DataOffsetView).setDataOffset(dataOffset)
         attachedHolders.add(holder)
     }
 
-    fun detachCardView(holder: HabitCardViewHolder) {
+    fun detachCardView(holder: ViewHolder) {
         attachedHolders.remove(holder)
     }
 
@@ -195,7 +219,7 @@ class HabitCardListView(
         override fun onLongPress(e: MotionEvent) {
             val position = holder.adapterPosition
             controller.value.onItemLongClick(position)
-            if (adapter.isSortable) {
+            if (adapter.isSortable && !adapter.isStep(position)) {
                 adapter.onDragStart(position)
                 touchHelper.startDrag(holder)
             }
@@ -214,7 +238,7 @@ class HabitCardListView(
             viewHolder: ViewHolder
         ): Int {
             if (!adapter.isSortable) return 0
-            if (viewHolder !is HabitCardViewHolder) return 0
+            if (viewHolder !is HabitCardViewHolder || adapter.isStep(viewHolder.adapterPosition)) return 0
             return makeMovementFlags(UP or DOWN, 0)
         }
 

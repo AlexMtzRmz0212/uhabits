@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -72,9 +73,11 @@ import javax.swing.JFileChooser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Stands for a chain that is still to be created. */
+private const val NEW_CHAIN = ""
 private const val MIN_DAYS = 3
 private const val MAX_DAYS = 14 // set both to 7 for the old fixed week
-private val DAY_WIDTH = 72.dp
+internal val DAY_WIDTH = 72.dp
 private val NAME_COLUMN_MIN = 280.dp
 
 private val appColors = lightColorScheme(
@@ -84,7 +87,7 @@ private val appColors = lightColorScheme(
     surface = Color.White
 )
 
-private val CARD_BG = Color(0xFFFAFAFA)
+internal val CARD_BG = Color(0xFFFAFAFA)
 internal val CONTRAST_60 = Color(0xFF9E9E9E)
 private val CONTRAST_80 = Color(0xFF616161)
 
@@ -170,14 +173,24 @@ internal sealed interface ListItem {
     data class Habit(val row: HabitRow) : ListItem {
         override val key get() = "habit:${row.id}"
     }
+
+    data class Chain(val chain: ChainRow) : ListItem {
+        override val key get() = "chain:${chain.uuid}"
+    }
+
+    data class Step(val chain: ChainRow, val index: Int) : ListItem {
+        override val key get() = "habit:${chain.steps[index].row.id}"
+    }
 }
 
 /**
  * Same rule as the phone: a header is inserted whenever the category changes. Habits with no
  * category that follow a category (for example pinned to the bottom) get a blank header, so
  * they are not read as part of the group above. Leading uncategorized habits get no header.
+ *
+ * The steps of a chain follow it, except for a one-step chain that is not in [openChains].
  */
-internal fun buildListItems(rows: List<HabitRow>): List<ListItem> {
+internal fun buildListItems(rows: List<MainRow>, openChains: Set<String> = emptySet()): List<ListItem> {
     val result = mutableListOf<ListItem>()
     var current = ""
     for (row in rows) {
@@ -186,7 +199,15 @@ internal fun buildListItems(rows: List<HabitRow>): List<ListItem> {
             result += ListItem.Header(category, result.size)
             current = category
         }
-        result += ListItem.Habit(row)
+        when (row) {
+            is HabitRow -> result += ListItem.Habit(row)
+            is ChainRow -> {
+                result += ListItem.Chain(row)
+                if (!row.oneStep || row.uuid in openChains) {
+                    row.steps.indices.forEach { result += ListItem.Step(row, it) }
+                }
+            }
+        }
     }
     return result
 }
@@ -208,6 +229,7 @@ private sealed interface EditTarget {
     data class Number(override val row: HabitRow, override val date: LocalDate) : EditTarget
     data class Time(override val row: HabitRow, override val date: LocalDate) : EditTarget
     data class Note(override val row: HabitRow, override val date: LocalDate) : EditTarget
+    data class DoneTime(override val row: HabitRow, override val date: LocalDate) : EditTarget
 }
 
 @Composable
@@ -228,20 +250,74 @@ private fun MainScreenContent(model: AppModel, days: Int) {
     val showEntered = model.showEntered
     // Built off the UI thread; the previous list stays on screen until the new one is ready,
     // so typing in search, toggling a filter or resizing never freezes the window.
-    var loaded by remember { mutableStateOf<List<HabitRow>?>(null) }
+    var loaded by remember { mutableStateOf<List<MainRow>?>(null) }
     var hasHabits by remember { mutableStateOf(false) }
     LaunchedEffect(revision, query, showArchived, showEntered, days) {
-        val (found, any) = withContext(Dispatchers.Default) { model.rows(days, query, showArchived, showEntered) to model.hasHabits() }
+        val (found, any) = withContext(Dispatchers.Default) { model.mainRows(days, query, showArchived, showEntered) to model.hasHabits() }
         loaded = found
         hasHabits = any
     }
     val rows = loaded ?: emptyList()
-    val items = remember(rows) { buildListItems(rows) }
+    val openChains = model.openChains
+    val items = remember(rows, openChains) { buildListItems(rows, openChains) }
+    var editingChain by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var creating by remember { mutableStateOf(false) }
 
+    fun doneTimeItem(row: HabitRow, cell: Cell, tint: Color): List<CellMenuItem> {
+        val done = cell.kind == CellKind.YES || cell.kind == CellKind.VALUE
+        if (!row.inChain || row.type.isTimeOfDay || !done) return emptyList()
+        return listOf(CellMenuItem(FA_CLOCK, "Done time…", tint) { editing = EditTarget.DoneTime(row, cell.date) })
+    }
+
+    fun menuFor(row: HabitRow, cell: Cell): List<CellMenuItem> {
+        val tint = Color(0xFF000000 or row.color.toLong().and(0xFFFFFF))
+        return if (row.type.isTimeOfDay || row.type == HabitType.NUMERICAL) {
+            listOf(
+                CellMenuItem(FA_PEN, "Enter value…", tint) {
+                    editing = if (row.type.isTimeOfDay) EditTarget.Time(row, cell.date)
+                    else EditTarget.Number(row, cell.date)
+                }
+            ) + listOf(
+                CellMenuItem(FA_FORWARD, "Skip", tint, cell.kind == CellKind.SKIP) {
+                    model.skipDay(row.id, cell.date)
+                },
+                CellMenuItem(FA_TIMES, "Clear", CONTRAST_60, cell.kind == CellKind.UNKNOWN) {
+                    if (row.type.isTimeOfDay) model.setTime(row.id, cell.date, null)
+                    else model.setNumber(row.id, cell.date, null)
+                }
+            ) + doneTimeItem(row, cell, tint)
+        } else {
+            listOf(
+                CellMenuItem(FA_CHECK, "Yes", tint, cell.kind == CellKind.YES || cell.kind == CellKind.YES_AUTO) {
+                    model.setState(row.id, cell.date, Entry.YES_MANUAL)
+                },
+                CellMenuItem(FA_TIMES, "No", CONTRAST_80, cell.kind == CellKind.NO) {
+                    model.setState(row.id, cell.date, Entry.NO)
+                },
+                CellMenuItem(FA_FORWARD, "Skip", tint, cell.kind == CellKind.SKIP) {
+                    model.setState(row.id, cell.date, Entry.SKIP)
+                },
+                CellMenuItem(FA_QUESTION, "Unknown", CONTRAST_60, cell.kind == CellKind.UNKNOWN) {
+                    model.setState(row.id, cell.date, Entry.UNKNOWN)
+                },
+                CellMenuItem(FA_COMMENT, "Note…", CONTRAST_80) {
+                    editing = EditTarget.Note(row, cell.date)
+                }
+            ) + doneTimeItem(row, cell, tint)
+        }
+    }
+
+    fun onCell(row: HabitRow, cell: Cell) {
+        when {
+            row.type.isTimeOfDay -> editing = EditTarget.Time(row, cell.date)
+            row.type == HabitType.NUMERICAL -> editing = EditTarget.Number(row, cell.date)
+            else -> model.toggle(row.id, cell.date)
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        TopBar(model, onNew = { creating = true })
+        TopBar(model, onNew = { creating = true }, onNewChain = { editingChain = NEW_CHAIN })
         HorizontalDivider()
         UpdateBanner(model)
         UpdateNote(model)
@@ -261,7 +337,7 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                 )
             }
         } else {
-            DayHeader(model.today(), rows.first().cells.size)
+            DayHeader(model.today(), days)
             HorizontalDivider()
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(items, key = { it.key }) { item ->
@@ -272,50 +348,44 @@ private fun MainScreenContent(model: AppModel, days: Int) {
                             HabitRowView(
                                 row,
                                 onOpen = { model.openHabitId = row.id },
-                                menuFor = { cell ->
-                                    val tint = Color(0xFF000000 or row.color.toLong().and(0xFFFFFF))
+                                menuFor = { menuFor(row, it) },
+                                onCell = { onCell(row, it) }
+                            )
+                            HorizontalDivider(color = Color(0xFFE0E0E0))
+                        }
+                        is ListItem.Chain -> {
+                            val chain = item.chain
+                            ChainRowView(
+                                chain,
+                                open = !chain.oneStep || chain.uuid in openChains,
+                                days = days,
+                                onToggle = { model.toggleChain(chain.uuid) },
+                                onEdit = { editingChain = chain.uuid },
+                                menuFor = ::menuFor,
+                                onCell = ::onCell,
+                                onDone = { row, cell ->
                                     if (row.type.isTimeOfDay || row.type == HabitType.NUMERICAL) {
-                                        listOf(
-                                            CellMenuItem(FA_PEN, "Enter value…", tint) {
-                                                editing = if (row.type.isTimeOfDay) EditTarget.Time(row, cell.date)
-                                                else EditTarget.Number(row, cell.date)
-                                            }
-                                        ) + listOf(
-                                            CellMenuItem(FA_FORWARD, "Skip", tint, cell.kind == CellKind.SKIP) {
-                                                model.skipDay(row.id, cell.date)
-                                            },
-                                            CellMenuItem(FA_TIMES, "Clear", CONTRAST_60, cell.kind == CellKind.UNKNOWN) {
-                                                if (row.type.isTimeOfDay) model.setTime(row.id, cell.date, null)
-                                                else model.setNumber(row.id, cell.date, null)
-                                            }
-                                        )
+                                        onCell(row, cell)
                                     } else {
-                                        listOf(
-                                            CellMenuItem(FA_CHECK, "Yes", tint, cell.kind == CellKind.YES || cell.kind == CellKind.YES_AUTO) {
-                                                model.setState(row.id, cell.date, Entry.YES_MANUAL)
-                                            },
-                                            CellMenuItem(FA_TIMES, "No", CONTRAST_80, cell.kind == CellKind.NO) {
-                                                model.setState(row.id, cell.date, Entry.NO)
-                                            },
-                                            CellMenuItem(FA_FORWARD, "Skip", tint, cell.kind == CellKind.SKIP) {
-                                                model.setState(row.id, cell.date, Entry.SKIP)
-                                            },
-                                            CellMenuItem(FA_QUESTION, "Unknown", CONTRAST_60, cell.kind == CellKind.UNKNOWN) {
-                                                model.setState(row.id, cell.date, Entry.UNKNOWN)
-                                            },
-                                            CellMenuItem(FA_COMMENT, "Note…", CONTRAST_80) {
-                                                editing = EditTarget.Note(row, cell.date)
-                                            }
-                                        )
+                                        model.setState(row.id, cell.date, Entry.YES_MANUAL)
                                     }
                                 },
-                                onCell = { cell ->
-                                    when {
-                                        row.type.isTimeOfDay -> editing = EditTarget.Time(row, cell.date)
-                                        row.type == HabitType.NUMERICAL -> editing = EditTarget.Number(row, cell.date)
-                                        else -> model.toggle(row.id, cell.date)
-                                    }
-                                }
+                                onSkip = { row, cell -> model.skipDay(row.id, cell.date) }
+                            )
+                            HorizontalDivider(color = Color(0xFFE0E0E0))
+                        }
+                        is ListItem.Step -> {
+                            val step = item.chain.steps[item.index]
+                            val row = step.row
+                            HabitRowView(
+                                row,
+                                onOpen = { model.openHabitId = row.id },
+                                menuFor = { menuFor(row, it) },
+                                onCell = { onCell(row, it) },
+                                step = item.index + 1,
+                                locked = step.locked,
+                                note = step.readyAt?.let { "ready at ${clock(it)}" }
+                                    ?: step.doneAt?.takeIf { !row.type.isTimeOfDay }?.let { "done ${clock(it)}" }
                             )
                             HorizontalDivider(color = Color(0xFFE0E0E0))
                         }
@@ -330,7 +400,14 @@ private fun MainScreenContent(model: AppModel, days: Int) {
         val date = target.date
         val note = model.currentNote(id, date)
         val close = { editing = null }
-        if (target is EditTarget.Note) {
+        if (target is EditTarget.DoneTime) {
+            DoneTimeDialog(
+                target.row.name,
+                model.doneTime(id, date),
+                onDismiss = close,
+                onSave = { model.setDoneTime(id, date, it); close() }
+            )
+        } else if (target is EditTarget.Note) {
             NoteDialog(target.row.name, date, note, onDismiss = close, onSave = { model.setNote(id, date, it); close() })
         } else {
             ValueDialog(
@@ -352,6 +429,9 @@ private fun MainScreenContent(model: AppModel, days: Int) {
         }
     }
     if (creating) EditorDialog(model, null, onClose = { creating = false })
+    editingChain?.let { uuid ->
+        ChainDialog(model, uuid.takeIf { it != NEW_CHAIN }, onClose = { editingChain = null })
+    }
     SyncResultDialog(model)
     model.error?.let { message ->
         AlertDialog(
@@ -409,7 +489,17 @@ private fun DayHeader(today: LocalDate, days: Int) {
 }
 
 @Composable
-private fun HabitRowView(row: HabitRow, onOpen: () -> Unit, menuFor: (Cell) -> List<CellMenuItem>, onCell: (Cell) -> Unit) {
+private fun HabitRowView(
+    row: HabitRow,
+    onOpen: () -> Unit,
+    menuFor: (Cell) -> List<CellMenuItem>,
+    onCell: (Cell) -> Unit,
+    /** The number of the step, when the habit is listed under its chain. */
+    step: Int? = null,
+    locked: List<Boolean> = emptyList(),
+    /** A short line under the name. */
+    note: String? = null
+) {
     val habitColor = Color(0xFF000000 or row.color.toLong().and(0xFFFFFF)).copy(alpha = 1f)
     Row(
         modifier = Modifier.fillMaxWidth().background(CARD_BG).height(56.dp),
@@ -417,21 +507,33 @@ private fun HabitRowView(row: HabitRow, onOpen: () -> Unit, menuFor: (Cell) -> L
     ) {
         Box(modifier = Modifier.width(5.dp).fillMaxSize().background(habitColor))
         Box(
-            modifier = Modifier.weight(1f).fillMaxSize().clickable(onClick = onOpen).padding(start = 12.dp, end = 8.dp),
+            modifier = Modifier.weight(1f).fillMaxSize().clickable(onClick = onOpen).padding(start = if (step == null) 12.dp else 30.dp, end = 8.dp),
             contentAlignment = Alignment.CenterStart
         ) {
-            Text(row.name, color = if (row.archived) habitColor.copy(alpha = 0.5f) else habitColor, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column {
+                Text(
+                    if (step == null) row.name else "$step.  ${row.name}",
+                    color = if (row.archived || locked.firstOrNull() == true) habitColor.copy(alpha = 0.5f) else habitColor,
+                    fontSize = 14.sp,
+                    maxLines = if (note == null) 2 else 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (note != null) Text(note, color = CONTRAST_60, fontSize = 11.sp, maxLines = 1)
+            }
         }
-        for (cell in row.cells) {
-            CellContextMenu(items = { menuFor(cell) }) {
-                CellView(cell, row, habitColor, onClick = { onCell(cell) })
+        for ((i, cell) in row.cells.withIndex()) {
+            val faded = cell.kind == CellKind.UNKNOWN && locked.getOrElse(i) { false }
+            Box(modifier = Modifier.alpha(if (faded) 0.35f else 1f)) {
+                CellContextMenu(items = { menuFor(cell) }) {
+                    CellView(cell, row, habitColor, onClick = { onCell(cell) })
+                }
             }
         }
     }
 }
 
 /** One entry of the right-click menu on a habit cell. [current] marks the cell's present state. */
-private class CellMenuItem(
+internal class CellMenuItem(
     val glyph: String,
     val label: String,
     val tint: Color,
@@ -444,7 +546,7 @@ private class CellMenuItem(
  * icon, with a pill-shaped highlight on hover and a gentle tint on the current state.
  */
 @Composable
-private fun CellContextMenu(items: () -> List<CellMenuItem>, content: @Composable () -> Unit) {
+internal fun CellContextMenu(items: () -> List<CellMenuItem>, content: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var click by remember { mutableStateOf(Offset.Zero) }
     var height by remember { mutableStateOf(0) }
@@ -526,7 +628,7 @@ private fun CellMenuRow(item: CellMenuItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CellView(cell: Cell, row: HabitRow, habitColor: Color, onClick: () -> Unit) {
+internal fun CellView(cell: Cell, row: HabitRow, habitColor: Color, onClick: () -> Unit) {
     // Same glyphs, sizes and colours as the phone's checkmark button.
     val color = when (cell.kind) {
         CellKind.YES, CellKind.SKIP, CellKind.VALUE -> habitColor

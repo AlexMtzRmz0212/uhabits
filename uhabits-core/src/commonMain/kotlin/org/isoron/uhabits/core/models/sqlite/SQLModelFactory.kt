@@ -20,6 +20,7 @@ package org.isoron.uhabits.core.models.sqlite
 
 import me.tatarka.inject.annotations.Inject
 import org.isoron.platform.io.getVersion
+import org.isoron.uhabits.core.database.ChainRepository
 import org.isoron.uhabits.core.database.EntryRepository
 import org.isoron.uhabits.core.database.HabitRepository
 import org.isoron.uhabits.core.models.EntryList
@@ -39,6 +40,7 @@ class SQLModelFactory(
     val syncRepository = if (database.getVersion() >= 27) SyncRepository(database) else null
     val habitRepository = HabitRepository(database, syncRepository)
     val entryRepository = EntryRepository(database, syncRepository)
+    val chainRepository = ChainRepository(database, syncRepository)
 
     override fun buildOriginalEntries() = SQLiteEntryList(entryRepository)
     override fun buildComputedEntries() = EntryList()
